@@ -22,13 +22,13 @@ test("search provenance, duplicate prevention and failed searches preserve the d
   await result.getByRole("button", { name: "候補に追加" }).click();
   await expect(result.getByRole("button", { name: "追加済み" })).toBeDisabled();
   await expect(page.getByLabel("候補地", { exact: true })).toHaveCount(1);
-  await page.getByLabel("優先度", { exact: true }).selectOption("want");
+  await page.locator("article").filter({ has: page.getByLabel("候補地", { exact: true }) }).getByLabel("優先度").selectOption("want");
   await page.getByLabel("希望滞在時間（分）").fill("75");
   fail = true;
   await page.getByLabel("施設検索キーワード").fill("別の検索");
   await page.getByRole("button", { name: "検索", exact: true }).click();
   await expect(page.getByText("施設データはまだ準備されていません。手動登録をご利用ください。")).toBeVisible();
   await expect(page.getByLabel("候補地", { exact: true })).toHaveValue(place.name);
-  await expect(page.getByLabel("優先度", { exact: true })).toHaveValue("want");
+  await expect(page.locator("article").filter({ has: page.getByLabel("候補地", { exact: true }) }).getByLabel("優先度")).toHaveValue("want");
   await expect(page.getByLabel("希望滞在時間（分）")).toHaveValue("75");
 });
