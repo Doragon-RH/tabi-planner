@@ -10,6 +10,7 @@ on:
       - "backend/tests/test_multi_day_time_cell.py"
       - "backend/tests/test_lodging_choice.py"
       - "backend/tests/test_plan_alternatives.py"
+      - "backend/tests/test_scheduled_time_cell.py"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
       - ".github/workflows/gurobi-development-ci.yml"
@@ -41,3 +42,4 @@ jobs:
           uv run --no-sync pytest -v tests/test_time_cell.py
           tests/test_draft_time_cell.py tests/test_multi_day_time_cell.py
           tests/test_lodging_choice.py tests/test_plan_alternatives.py
+          tests/test_scheduled_time_cell.py

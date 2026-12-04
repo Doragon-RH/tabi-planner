@@ -16,6 +16,7 @@ from app.services.optimization.time_cell import (
     Node,
     build_network,
 )
+from app.services.routing.contracts import RoutingUnavailable
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,12 @@ def solve_day_choices(
             if endpoint in seen_endpoints:
                 raise ValueError("duplicate daily endpoint choice")
             seen_endpoints.add(endpoint)
-            network = build_network(day)
+            try:
+                network = build_network(day)
+            except RoutingUnavailable:
+                return TripResult("failed", detail="Scheduled route data unavailable")
+            except TimeoutError:
+                return TripResult("no_solution_found", detail="Scheduled network budget exceeded")
             if network.arcs:
                 group.append(len(paths))
                 paths.append((i, day, network))
