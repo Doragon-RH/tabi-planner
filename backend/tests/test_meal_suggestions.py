@@ -57,6 +57,9 @@ def test_optional_meals_are_ranked_and_do_not_duplicate_existing_places() -> Non
     assert client.post(path, json={"region": "missing"}).json() == {"suggestions": []}
     no_anchor = client.post(path, json={"region": "fixture"}).json()["suggestions"]
     assert no_anchor[0]["straight_line_km"] is None
-    assert client.post(
-        path, json={"region": "fixture", "anchors": [{"latitude": 91, "longitude": 135}]}
-    ).status_code == 422
+    assert (
+        client.post(
+            path, json={"region": "fixture", "anchors": [{"latitude": 91, "longitude": 135}]}
+        ).status_code
+        == 422
+    )

@@ -99,7 +99,6 @@ class PlaceCatalog:
         matches.sort(key=lambda item: (item[0], item[1]))
         return [record.model_copy(deep=True) for _, _, record in matches[:limit]]
 
-
     def meal_suggestions(
         self,
         region: str,
