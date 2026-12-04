@@ -123,8 +123,7 @@ class PostgisCatalog:
             raise ValueError("Invalid catalog search scope")
         name = normalize(query)
         statement = (
-            "select record from tabi_catalog.places where digest=%s "
-            "and strpos(region_norm,%s)>0"
+            "select record from tabi_catalog.places where digest=%s and strpos(region_norm,%s)>0"
         )
         parameters: list[object] = [self.digest, normalize(region)]
         # strpos interprets user-entered percent and underscore literally.
