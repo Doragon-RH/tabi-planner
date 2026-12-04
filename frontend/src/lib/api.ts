@@ -161,6 +161,12 @@ export async function recommendPlaces(region: string, interests: string, exclude
 export type StoredTrip = { id: string; owner_id: string; revision: number; draft: TripDraft };
 export type TripSummary = { id: string; owner_id: string; revision: number; title: string | null };
 
+export class TripDeletedCleanupError extends Error {
+  constructor() {
+    super("保存済み旅行は削除されましたが、計算データの削除に失敗しました。開発環境の管理者に確認してください。");
+  }
+}
+
 async function tripRequest<T>(token: string, path: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(apiBaseUrl + "/api/v1/trips" + path, {
     method,
@@ -171,6 +177,11 @@ async function tripRequest<T>(token: string, path: string, method = "GET", body?
   });
   if (response.status === 401) throw new Error("ログインの有効期限が切れました。再度ログインしてください。");
   if (response.status === 409) throw new Error("保存済みの旅行が更新された可能性があります。再取得して確認してください。");
+  if (method === "DELETE" && response.status === 503) {
+    const error: unknown = await response.json().catch(() => null);
+    if (typeof error === "object" && error !== null && "detail" in error &&
+        error.detail === "Trip deleted; local job cleanup failed") throw new TripDeletedCleanupError();
+  }
   if (!response.ok) throw new Error("旅行データの操作に失敗しました。接続設定や入力を確認してください。");
   if (response.status === 204) return undefined as T;
   return await response.json() as T;

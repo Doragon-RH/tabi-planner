@@ -117,6 +117,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   let returnStaleOnce = false;
   let newSubmitted = false;
   let patches = 0;
+  let deleted = false;
   const nextJob = { ...queued, id: "55555555-5555-4555-8555-555555555555", revision: 2, requested_plans: 1 };
   await page.route("**/api/v1/trips**", async (route) => {
     const req = route.request();
@@ -163,6 +164,12 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
       return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...job, state: "running" } : multi ? { ...job, state: "completed", result: { status: "infeasible", plans: [], detail: null } } : finished) });
     }
     if (path === "/api/v1/trips/" + tripId) {
+      if (req.method() === "DELETE") {
+        expect(new URL(req.url()).searchParams.get("revision")).toBe(String(revision));
+        deleted = true;
+        if (scenario === "single") return route.fulfill({ status: 503, headers: cors, json: { detail: "Trip deleted; local job cleanup failed" } });
+        return route.fulfill({ status: 204, headers: cors });
+      }
       if (req.method() === "PATCH") {
         const body = req.postDataJSON();
         expect(scenario).toBe("single");
@@ -177,7 +184,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
       }
       return route.fulfill({ headers: cors, json: { ...saved, revision, draft: currentDraft } });
     }
-    return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision, title: draft.title }] });
+    return route.fulfill({ headers: cors, json: deleted ? [] : [{ id: tripId, owner_id: owner, revision, title: draft.title }] });
   });
   await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
     json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#e2e8f0" } }] },
@@ -313,6 +320,19 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     await expect(page.getByLabel("候補地", { exact: true })).toHaveCount(4);
     expect(patches).toBe(2);
     expect(newSubmitted).toBe(true);
+  }
+
+  if (scenario === "single" || transit) {
+    await page.getByRole("button", { name: "保存済み旅行を取得" }).click();
+    await page.getByRole("button", { name: "削除", exact: true }).click();
+    const message = scenario === "single"
+      ? "保存済み旅行は削除されましたが、計算データの削除に失敗しました。開発環境の管理者に確認してください。"
+      : "保存済み旅行を削除しました。現在の入力は残っています。";
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(section).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "読み込み", exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("候補地", { exact: true })).toHaveCount(4);
+    expect(deleted).toBe(true);
   }
 });
 

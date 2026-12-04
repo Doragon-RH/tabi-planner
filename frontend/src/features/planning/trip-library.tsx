@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { authConfigured, browserAuth } from "@/lib/supabase";
-import { createTrip, deleteTrip, listTrips, readTrip, updateTrip, type StoredTrip, type TripSummary } from "@/lib/api";
+import { TripDeletedCleanupError, createTrip, deleteTrip, listTrips, readTrip, updateTrip, type StoredTrip, type TripSummary } from "@/lib/api";
 import type { TripDraft } from "./types";
 import { OptimizationPanel } from "../itinerary/optimization-panel";
 
@@ -149,12 +149,19 @@ export function TripLibrary({ draft, onReplace, onReset }: {
   function removeTrip(trip: TripSummary) {
     if (!window.confirm("この保存済み旅行を削除しますか？")) return;
     void perform(async (token, current) => {
-      await deleteTrip(token, trip.id, trip.revision);
+      let warning = "";
+      try {
+        await deleteTrip(token, trip.id, trip.revision);
+      } catch (error) {
+        if (!(error instanceof TripDeletedCleanupError)) throw error;
+        // The saved trip is already gone, even though local job cleanup failed.
+        warning = error.message;
+      }
       if (!current()) return;
       setTrips((items) => items.filter((item) => item.id !== trip.id));
       if (saved?.id === trip.id) setSaved(null);
       if (preview?.id === trip.id) setPreview(null);
-      setMessage("保存済み旅行を削除しました。現在の入力は残っています。");
+      setMessage(warning || "保存済み旅行を削除しました。現在の入力は残っています。");
     });
   }
 
