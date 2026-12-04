@@ -13,6 +13,7 @@ from app.services.places.catalog import CatalogPlace, PlaceCatalog, Source
 MAX_INPUT_BYTES = 50_000_000
 MAX_OUTPUT_BYTES = 5_000_000
 MAX_RECORDS = 20_000
+OSM_LODGING_TAGS = {"hotel", "hostel", "guest_house", "motel"}
 
 
 def osm_category(tags: dict[str, Any]) -> Category | None:
@@ -85,7 +86,8 @@ def convert(
                     rejected["no_tags"] += 1
                     continue
                 name = tags.get("name:ja") or tags.get("name")
-                category = osm_category(tags)
+                is_lodging = tags.get("tourism") in OSM_LODGING_TAGS
+                category = "other" if is_lodging else osm_category(tags)
                 kind = row.get("type")
                 source_id = row.get("id")
                 if kind not in {"node", "way", "relation"} or type(source_id) is not int:
@@ -107,7 +109,15 @@ def convert(
                     continue
                 names = props.get("names")
                 name = names.get("primary") if isinstance(names, dict) else None
-                category = overture_category(props)
+                # Accept only explicit hotel labels; broader accommodation taxonomy needs review.
+                taxonomy = props.get("taxonomy")
+                legacy = props.get("categories")
+                is_lodging = (
+                    props.get("basic_category") == "hotel"
+                    or (isinstance(taxonomy, dict) and taxonomy.get("primary") == "hotel")
+                    or (isinstance(legacy, dict) and legacy.get("primary") == "hotel")
+                )
+                category = "other" if is_lodging else overture_category(props)
                 feature_id = props.get("id") or row.get("id")
                 if not isinstance(feature_id, str) or not feature_id.strip():
                     raise ValueError("invalid Overture identity")
@@ -137,6 +147,7 @@ def convert(
                     "latitude": latitude,
                     "longitude": longitude,
                     "category": category,
+                    "is_lodging": is_lodging,
                     "region": region,
                     "opening_hours": opening_hours,
                 }
@@ -172,7 +183,7 @@ def import_report(
     for query, expected_id in expectations:
         if not query.strip() or not expected_id.strip():
             raise ValueError("search check requires query and expected catalog ID")
-        hits = catalog.search(query, region=region, limit=20)
+        hits = catalog.search(query, region=region, lodging=None, limit=20)
         ids = [place.catalog_id for place in hits]
         checks.append(
             {
@@ -194,6 +205,7 @@ def import_report(
         "accepted": len(records),
         "skipped": skipped,
         "categories": dict(sorted(Counter(place.category for place in records).items())),
+        "lodging_records": sum(place.is_lodging for place in records),
         "opening_hours_present": sum(place.opening_hours is not None for place in records),
         "opening_hours_unknown": sum(place.opening_hours is None for place in records),
         "search_checks": checks,
