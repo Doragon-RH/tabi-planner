@@ -86,12 +86,12 @@ def prepare_stay_meal_input(
             if key in seen_windows:
                 raise ValueError("duplicate meal window")
             seen_windows.add(key)
-            day = days.get(window.day)
+            meal_day = days.get(window.day)
             if (
-                day is None
-                or day.activity_start is None
-                or day.activity_end is None
-                or not day.activity_start <= window.start < window.end <= day.activity_end
+                meal_day is None
+                or meal_day.activity_start is None
+                or meal_day.activity_end is None
+                or not meal_day.activity_start <= window.start < window.end <= meal_day.activity_end
             ):
                 raise ValueError("meal window outside daily activity time")
             meals.append(
