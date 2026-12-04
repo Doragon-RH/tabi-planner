@@ -21,7 +21,8 @@ def osm_category(tags: dict[str, Any]) -> Category | None:
         return "museum"
     if tags.get("leisure") in {"park", "garden", "nature_reserve"}:
         return "park"
-    if tags.get("tourism") in {"attraction", "viewpoint", "zoo", "aquarium"} or tags.get("historic"):
+    tourist_site = tags.get("tourism") in {"attraction", "viewpoint", "zoo", "aquarium"}
+    if tourist_site or tags.get("historic"):
         return "sightseeing"
     if tags.get("shop") not in {None, "", "no", "vacant"}:
         return "shopping"
