@@ -1,0 +1,6 @@
+# Reviewed wheels for Linux amd64 / Python 3.12 only.
+# Gurobi package availability is not a commercial license or permission to deploy.
+# https://pypi.org/project/gurobipy/14.0.0/
+# https://pypi.org/project/psycopg/3.3.4/
+gurobipy==14.0.0 --hash=sha256:d8bd87c024eb5728c1e2e57fed067f9ad95977bf050f295e09ff680e6694c7d5
+psycopg==3.3.4 --hash=sha256:b6bbc25ccf05c8fad3b061d9db2ef0909a555171b84b07f29458a447253d679a
