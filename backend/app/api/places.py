@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.api.recommendations import create_recommendations_router
 from app.domain.planning import Category, DomainModel
 from app.services.places.catalog import CatalogPlace, PlaceCatalog
 
@@ -40,6 +41,17 @@ def load_catalog(path: str) -> PlaceCatalog:
 def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/places", tags=["places"])
 
+    def active_catalog() -> PlaceCatalog:
+        if catalog is not None:
+            return catalog
+        path = os.environ.get("PLACE_CATALOG_PATH")
+        if not path:
+            raise HTTPException(503, "Facility catalog is not configured")
+        try:
+            return load_catalog(path)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(503, "Facility catalog unavailable") from exc
+
     @router.get("/search", response_model=SearchResponse)
     def search(
         q: Annotated[str, Query(max_length=200)] = "",
@@ -49,15 +61,7 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
     ) -> SearchResponse:
         if not q.strip() and not region.strip() and category is None:
             raise HTTPException(422, "Specify a name, region, or category")
-        active = catalog
-        if active is None:
-            path = os.environ.get("PLACE_CATALOG_PATH")
-            if not path:
-                raise HTTPException(503, "Facility catalog is not configured")
-            try:
-                active = load_catalog(path)
-            except (OSError, ValueError) as exc:
-                raise HTTPException(503, "Facility catalog unavailable") from exc
+        active = active_catalog()
         return SearchResponse(
             places=[
                 SearchPlace(
@@ -75,4 +79,5 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
             ]
         )
 
+    router.include_router(create_recommendations_router(active_catalog))
     return router
