@@ -107,7 +107,10 @@ def convert(
                 names = props.get("names")
                 name = names.get("primary") if isinstance(names, dict) else None
                 category = overture_category(props)
-                identity = props.get("id") or row.get("id")
+                feature_id = props.get("id") or row.get("id")
+                if not isinstance(feature_id, str) or not feature_id.strip():
+                    raise ValueError("invalid Overture identity")
+                identity = feature_id
                 coords = geometry.get("coordinates")
                 if (
                     geometry.get("type") != "Point"
