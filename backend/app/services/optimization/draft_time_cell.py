@@ -90,6 +90,8 @@ def prepare_choices(
         raise InputUnavailable("Trip draft is incomplete")
     if draft.transport not in {"car", "public_transport"}:
         raise InputUnavailable("Transport is not specified")
+    if draft.transport == "public_transport" and isinstance(provider, StaticMatrixProvider):
+        raise InputUnavailable("Public transport requires a scheduled routing provider")
     try:
         lodging = checked_lodging_evidence(draft, lodging_options)
     except ValueError as exc:

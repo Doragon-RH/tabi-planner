@@ -122,14 +122,16 @@ def test_stale_snapshot_and_route_failure() -> None:
     assert solver.solve(draft, max_plans=1, deadline=monotonic() + 5).status == "failed"
 
 
-def test_unsupported_transport_and_deadline() -> None:
+def test_mismatched_provider_and_deadline() -> None:
     draft, windows = fixture()
     provider = MatrixFixture()
     solver = DraftTimeCellSolver(draft, windows, provider)
     assert solver.solve(draft, max_plans=1, deadline=monotonic() - 1).status == "no_solution_found"
     transit = draft.model_copy(update={"transport": "public_transport"})
     solver = DraftTimeCellSolver(transit, windows, provider)
-    assert solver.solve(transit, max_plans=1, deadline=monotonic() + 5).status == "failed"
+    result = solver.solve(transit, max_plans=1, deadline=monotonic() + 5)
+    assert result.status == "failed"
+    assert result.detail == "Public transport requires a scheduled routing provider"
     assert provider.calls == 0
 
 
