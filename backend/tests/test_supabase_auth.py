@@ -39,9 +39,7 @@ def test_identity_is_verified_by_configured_server() -> None:
     ],
 )
 def test_anonymous_and_privileged_tokens_rejected(data: dict[str, Any]) -> None:
-    auth = SupabaseAuth(
-        "https://project.example", "sb_publishable_fixture", getter=lambda *_: data
-    )
+    auth = SupabaseAuth("https://project.example", "sb_publishable_fixture", getter=lambda *_: data)
     with pytest.raises(InvalidCredentials):
         auth.verify("access-token")
 
