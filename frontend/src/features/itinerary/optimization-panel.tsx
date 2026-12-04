@@ -141,7 +141,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
       {eligible && loaded && !job && <form onSubmit={submit} className="space-y-3">
-        <LodgingOptions days={draft.days} inputs={lodgingInputs} onChange={setLodgingInputs} busy={busy} />
+        <LodgingOptions days={draft.days} region={draft.region} inputs={lodgingInputs} onChange={setLodgingInputs} busy={busy} />
         <p className="text-xs text-slate-600">候補ごとに訪問可能な日付・営業区間・役割を指定します。各日で昼食と夕食を1回ずつ選びます。評価スコアは0〜100で、昼食・夕食は0です。未入力の日は選択対象になりませんが、休業とは限りません。</p>
         {draft.candidates.map((candidate) => {
           const rows = inputs[candidate.id];

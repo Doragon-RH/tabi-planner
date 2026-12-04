@@ -1,5 +1,5 @@
 import type { DraftValidation, TripDraft } from "@/features/planning/types";
-import type { ActivityEvidence, JobView, LodgingEvidence } from "@/features/itinerary/job-input";
+import { checkedLodgingCatalog, type ActivityEvidence, type JobView, type LodgingEvidence, type LodgingCatalogPlace } from "@/features/itinerary/job-input";
 
 export type HealthResponse = {
   status: "ok";
@@ -78,6 +78,16 @@ export async function searchPlaces(query: string, region: string): Promise<Searc
   const result: { places: SearchPlace[] } = await response.json();
   if (!Array.isArray(result.places)) throw new Error("施設検索の応答が不正です。");
   return result.places;
+}
+
+export async function searchLodging(query: string, region: string, signal: AbortSignal): Promise<LodgingCatalogPlace[]> {
+  const params = new URLSearchParams({ q: query, region, limit: "20" });
+  const response = await fetch(apiBaseUrl + "/api/v1/places/lodging?" + params, {
+    cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (response.status === 503) throw new Error("宿泊施設データが未設定です。手動登録をご利用ください。");
+  if (!response.ok) throw new Error("宿泊施設検索に失敗しました。");
+  return checkedLodgingCatalog(await response.json());
 }
 
 export type SuggestedPlace = SearchPlace & { reason: string };

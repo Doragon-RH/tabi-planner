@@ -12,6 +12,55 @@ export type LodgingInput = { location: Location | null; source: string };
 export type LodgingEvidence = { day: string; location: Location; source: string };
 export const MAX_LODGING_PER_NIGHT = 4;
 export const MAX_LODGING_OPTIONS = 40;
+export type LodgingCatalogPlace = {
+  catalog_id: string; name: string; latitude: number; longitude: number;
+  region: string; source: string; dataset_version: string; license: string; is_lodging: true;
+};
+
+export function checkedLodgingCatalog(value: unknown): LodgingCatalogPlace[] {
+  if (typeof value !== "object" || value === null || !("places" in value) ||
+      !Array.isArray(value.places) || value.places.length > 20) throw new Error("宿泊施設検索の応答が不正です。");
+  const ids = new Set<string>();
+  return value.places.map((place: unknown) => {
+    if (typeof place !== "object" || place === null) throw new Error("宿泊施設検索の応答が不正です。");
+    const p = place as Partial<LodgingCatalogPlace>;
+    if (p.is_lodging !== true || typeof p.catalog_id !== "string" || !p.catalog_id.trim() ||
+        p.catalog_id.length > 200 || ids.has(p.catalog_id) ||
+        typeof p.name !== "string" || !p.name.trim() || p.name.length > 200 ||
+        typeof p.latitude !== "number" || !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 90 ||
+        typeof p.longitude !== "number" || !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180 ||
+        typeof p.region !== "string" ||
+        typeof p.source !== "string" || !p.source.trim() ||
+        typeof p.dataset_version !== "string" || !p.dataset_version.trim() ||
+        typeof p.license !== "string" || !p.license.trim()) throw new Error("宿泊施設検索の応答が不正です。");
+    const item = p as LodgingCatalogPlace;
+    if (lodgingSource(item).length > 500) throw new Error("宿泊施設の出典が長すぎます。");
+    ids.add(item.catalog_id);
+    return item;
+  });
+}
+
+function lodgingSource(place: LodgingCatalogPlace): string {
+  return place.catalog_id + " / " + place.source + " / " + place.dataset_version + " / " + place.license;
+}
+
+export function lodgingCandidateProblem(rows: LodgingInput[], count: number, place: LodgingCatalogPlace): string | null {
+  if (rows.some((row) => row.location?.catalog_id === place.catalog_id ||
+      (row.location?.latitude === place.latitude && row.location?.longitude === place.longitude))) return "追加済み";
+  const blank = rows.some((row) => row.location === null && !row.source.trim());
+  if (!blank && (rows.length >= MAX_LODGING_PER_NIGHT || count >= MAX_LODGING_OPTIONS)) return "候補数上限";
+  return null;
+}
+
+export function addLodgingCatalogPlace(rows: LodgingInput[], count: number, place: LodgingCatalogPlace): LodgingInput[] {
+  if (lodgingCandidateProblem(rows, count, place)) return rows;
+  const item: LodgingInput = {
+    location: { catalog_id: place.catalog_id, name: place.name, latitude: place.latitude, longitude: place.longitude },
+    source: lodgingSource(place),
+  };
+  const blank = rows.findIndex((row) => row.location === null && !row.source.trim());
+  return blank >= 0 ? rows.map((row, i) => i === blank ? item : row) : [...rows, item];
+}
 
 export function buildLodgingEvidence(days: TravelDay[], inputs: Record<string, LodgingInput[]>): LodgingEvidence[] {
   const nights = days.filter((day) => day.overnight?.mode === "undecided");

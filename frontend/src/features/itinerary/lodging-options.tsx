@@ -2,12 +2,14 @@
 
 import { LocationEditor } from "../planning/location-editor";
 import type { TravelDay } from "../planning/types";
-import { MAX_LODGING_OPTIONS, MAX_LODGING_PER_NIGHT, type LodgingInput } from "./job-input";
+import { MAX_LODGING_OPTIONS, MAX_LODGING_PER_NIGHT, addLodgingCatalogPlace, lodgingCandidateProblem, type LodgingInput } from "./job-input";
+import { LodgingSearch } from "./lodging-search";
 
 const button = "rounded-lg border border-emerald-800 px-3 py-2 text-xs disabled:opacity-50";
 
-export function LodgingOptions({ days, inputs, onChange, busy }: {
+export function LodgingOptions({ days, region, inputs, onChange, busy }: {
   days: TravelDay[];
+  region: string;
   inputs: Record<string, LodgingInput[]>;
   onChange: (value: Record<string, LodgingInput[]>) => void;
   busy: boolean;
@@ -26,8 +28,14 @@ export function LodgingOptions({ days, inputs, onChange, busy }: {
         const rows = inputs[night.date] ?? [];
         return <fieldset key={night.date} disabled={busy} className="space-y-3 rounded-lg border border-slate-200 p-3">
           <legend className="px-1 text-sm font-medium">{night.date}の宿泊候補</legend>
+          <LodgingSearch key={night.date + ":" + region} region={region} disabled={busy}
+            problem={(place) => lodgingCandidateProblem(rows, count, place)}
+            onAdd={(place) => onChange({ ...inputs, [night.date]: addLodgingCatalogPlace(rows, count, place) })}/>
           {rows.map((row, i) => <div key={i} className="space-y-2 rounded-lg bg-white p-2">
-            <LocationEditor label={"宿泊候補 " + (i + 1)} value={row.location} onChange={(location) => edit(night.date, i, { location })}/>
+            <LocationEditor label={"宿泊候補 " + (i + 1)} value={row.location} onChange={(location) => edit(night.date, i, {
+              location,
+              ...(row.location?.catalog_id && row.location.catalog_id !== location?.catalog_id ? { source: "" } : {}),
+            })}/>
             <label className="block text-xs">宿泊候補の確認元<input className="mt-1 w-full rounded-lg border border-slate-300 p-2" required maxLength={500}
               value={row.source} onChange={(e) => edit(night.date, i, { source: e.target.value })}/></label>
             {rows.length > 1 && <button type="button" className={button} onClick={() => onChange({
