@@ -3,10 +3,10 @@ name: Supabase Integration CI
 on:
   pull_request:
     branches: [main, develop]
-    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/**", "backend/app/services/optimization/**", "backend/uv.lock", "backend/pyproject.toml", ".github/workflows/supabase-integration-ci.yml"]
+    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/billing/**", "backend/app/main.py", "backend/app/services/persistence/**", "backend/scripts/**", "backend/app/services/optimization/**", "backend/uv.lock", "backend/pyproject.toml", ".github/workflows/supabase-integration-ci.yml"]
   push:
     branches: [main, develop]
-    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/**", "backend/app/services/optimization/**", "backend/uv.lock", "backend/pyproject.toml", ".github/workflows/supabase-integration-ci.yml"]
+    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/billing/**", "backend/app/main.py", "backend/app/services/persistence/**", "backend/scripts/**", "backend/app/services/optimization/**", "backend/uv.lock", "backend/pyproject.toml", ".github/workflows/supabase-integration-ci.yml"]
   workflow_dispatch:
 
 permissions:
