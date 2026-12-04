@@ -26,6 +26,11 @@ from app.services.optimization.time_cell import Kind
 from app.services.planning import validate_draft
 
 
+JOB_RETENTION_SECONDS = 7 * 24 * 60 * 60
+RATE_WINDOW_SECONDS = 3600
+LEASE_SECONDS = 120
+
+
 class ActivityEvidence(DomainModel):
     candidate_id: UUID
     day: date
@@ -133,10 +138,69 @@ class LocalJobStore:
                 """
             )
 
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS deleted_trips (
+                    owner TEXT NOT NULL,
+                    trip TEXT NOT NULL,
+                    deleted REAL NOT NULL,
+                    PRIMARY KEY (owner, trip)
+                )
+                """
+            )
+
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=5)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA secure_delete=ON")
         return db
+
+    @staticmethod
+    def _maintain(db: sqlite3.Connection, now: float) -> None:
+        # Keep cancelled leases until the worker exits or the lease expires.
+        db.execute(
+            """
+            UPDATE jobs SET state=CASE WHEN state='running' THEN 'failed' ELSE state END,
+              result=CASE WHEN state='running' THEN ? ELSE result END, lease=NULL
+            WHERE lease IS NOT NULL AND claimed < ?
+            """,
+            (
+                SolveResult(status="failed", detail="Worker lease expired").model_dump_json(),
+                now - LEASE_SECONDS,
+            ),
+        )
+        db.execute(
+            """
+            DELETE FROM jobs WHERE lease IS NULL AND (
+              created <= ? OR (request='' AND created <= ?)
+            )
+            """,
+            (now - JOB_RETENTION_SECONDS, now - RATE_WINDOW_SECONDS),
+        )
+        db.execute("DELETE FROM deleted_trips WHERE deleted <= ?", (now - JOB_RETENTION_SECONDS,))
+
+    def purge_trip(self, owner: UUID, trip: UUID) -> None:
+        """Call only after successful authenticated trip deletion."""
+        now = time()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            # Fence submissions that read the trip just before its deletion.
+            db.execute(
+                """
+                INSERT INTO deleted_trips (owner,trip,deleted) VALUES (?,?,?)
+                ON CONFLICT(owner,trip) DO UPDATE SET deleted=excluded.deleted
+                """,
+                (str(owner), str(trip), now),
+            )
+            # Erase sensitive payloads; keep only lease and rate-limit metadata.
+            db.execute(
+                """
+                UPDATE jobs SET state='cancelled', draft='', request='', result=NULL
+                WHERE owner=? AND trip=?
+                """,
+                (str(owner), str(trip)),
+            )
+            self._maintain(db, now)
 
     @staticmethod
     def _view(row: sqlite3.Row) -> JobView:
@@ -152,7 +216,7 @@ class LocalJobStore:
     @staticmethod
     def _owned(db: sqlite3.Connection, owner: UUID, trip: UUID, job: UUID) -> sqlite3.Row:
         row = db.execute(
-            "SELECT * FROM jobs WHERE owner=? AND trip=? AND id=?",
+            "SELECT * FROM jobs WHERE owner=? AND trip=? AND id=? AND request<>''",
             (str(owner), str(trip), str(job)),
         ).fetchone()
         if row is None:
@@ -179,6 +243,12 @@ class LocalJobStore:
         now = time()
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self._maintain(db, now)
+            if db.execute(
+                "SELECT 1 FROM deleted_trips WHERE owner=? AND trip=?",
+                (str(owner), str(trip)),
+            ).fetchone():
+                raise JobConflict("Trip has been deleted")
             prior = db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND trip=? AND revision=?",
                 (str(owner), str(trip), request.revision),
@@ -205,7 +275,7 @@ class LocalJobStore:
                 superseded = previous["id"]
             recent = db.execute(
                 "SELECT count(*) FROM jobs WHERE owner=? AND created>?",
-                (str(owner), now - 3600),
+                (str(owner), now - RATE_WINDOW_SECONDS),
             ).fetchone()[0]
             active = db.execute(
                 "SELECT count(*) FROM jobs WHERE state IN ('queued','running')"
@@ -228,20 +298,31 @@ class LocalJobStore:
             return self._view(self._owned(db, owner, trip, job))
 
     def for_revision(self, owner: UUID, trip: UUID, revision: int) -> JobView | None:
-        with closing(self._connect()) as db:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._maintain(db, time())
             row = db.execute(
-                "SELECT * FROM jobs WHERE owner=? AND trip=? AND revision=?",
+                "SELECT * FROM jobs WHERE owner=? AND trip=? AND revision=? AND request<>''",
                 (str(owner), str(trip), revision),
             ).fetchone()
             return None if row is None else self._view(row)
 
     def get(self, owner: UUID, trip: UUID, job: UUID) -> JobView:
-        with closing(self._connect()) as db:
-            return self._view(self._owned(db, owner, trip, job))
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._maintain(db, time())
+            row = db.execute(
+                "SELECT * FROM jobs WHERE owner=? AND trip=? AND id=? AND request<>''",
+                (str(owner), str(trip), str(job)),
+            ).fetchone()
+        if row is None:
+            raise JobNotFound("Job not found")
+        return self._view(row)
 
     def cancel(self, owner: UUID, trip: UUID, job: UUID) -> JobView:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self._maintain(db, time())
             row = self._owned(db, owner, trip, job)
             if row["state"] not in {"queued", "running"}:
                 raise JobConflict("Job is not active")
@@ -251,18 +332,7 @@ class LocalJobStore:
     def claim_next(self) -> Claim | None:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            # A dead worker is fenced off, never automatically charged/executed twice.
-            db.execute(
-                """
-                UPDATE jobs SET state=CASE WHEN state='running' THEN 'failed' ELSE state END,
-                  result=CASE WHEN state='running' THEN ? ELSE result END, lease=NULL
-                WHERE lease IS NOT NULL AND claimed < ?
-                """,
-                (
-                    SolveResult(status="failed", detail="Worker lease expired").model_dump_json(),
-                    time() - 120,
-                ),
-            )
+            self._maintain(db, time())
             if db.execute("SELECT 1 FROM jobs WHERE lease IS NOT NULL").fetchone():
                 return None
             row = db.execute(

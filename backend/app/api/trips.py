@@ -1,6 +1,7 @@
 """Authenticated trip CRUD. User identity and RLS both apply."""
 
 import os
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated
@@ -140,6 +141,12 @@ def create_trips_router(
             raise HTTPException(409, "Trip unavailable or revision changed") from exc
         except StorageUnavailable as exc:
             raise unavailable() from exc
+        if jobs is not None:
+            try:
+                jobs.purge_trip(user.id, trip_id)
+            except sqlite3.Error as exc:
+                # The remote delete has already succeeded; do not report full cleanup success.
+                raise HTTPException(503, "Trip deleted; local job cleanup failed") from exc
         return Response(status_code=204)
 
     if jobs is not None:
