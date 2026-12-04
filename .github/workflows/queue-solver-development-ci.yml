@@ -1,0 +1,77 @@
+name: Shared Queue Solver Development CI
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "backend/app/**"
+      - "backend/scripts/queue*"
+      - "backend/scripts/supabase_integration.py"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "supabase/**"
+      - "infrastructure/osrm/**"
+      - ".github/workflows/queue-solver-development-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-solver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install locked backend
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.13.12
+          uv sync --locked
+          uv pip install --no-deps --require-hashes --only-binary :all: -r scripts/queue-test-requirements.txt
+          uv pip install --no-deps gurobipy==14.0.0
+      - name: Start only disposable local services
+        run: |
+          supabase start --help
+          supabase status --help
+          umask 077
+          for attempt in 1 2 3; do
+            if supabase start --output-format json > "$RUNNER_TEMP/supabase-start.json" &&
+               supabase status -o json > "$RUNNER_TEMP/supabase-env.json" &&
+               python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert "API_URL" in d.get("env", d)' "$RUNNER_TEMP/supabase-env.json"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 30))"; fi
+          done
+          echo "::error::Disposable local stack did not become ready"
+          exit 1
+      - name: Build synthetic road graph and start loopback OSRM
+        run: |
+          mkdir -p "$RUNNER_TEMP/queue-osrm-fixture"
+          cp infrastructure/osrm/fixtures/synthetic-roads.osm "$RUNNER_TEMP/queue-osrm-fixture/"
+          sh infrastructure/osrm/build-graph.sh "$RUNNER_TEMP/queue-osrm-fixture" synthetic-roads.osm
+          docker run --rm -d --name tabi-queue-osrm-ci -p 127.0.0.1:15000:5000 \
+            --mount "type=bind,source=$RUNNER_TEMP/queue-osrm-fixture,target=/data,readonly" \
+            ghcr.io/project-osrm/osrm-backend:v26.9.0-debian osrm-routed --algorithm mld /data/synthetic-roads.osrm
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 'http://127.0.0.1:15000/nearest/v1/driving/135,35'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Run real Auth, queue, Gurobi and OSRM integration test
+        working-directory: backend
+        run: uv run --no-sync python -m scripts.supabase_integration "$RUNNER_TEMP/supabase-env.json" --solver-fixture
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f tabi-queue-osrm-ci || true
+          rm -f "$RUNNER_TEMP/supabase-start.json" "$RUNNER_TEMP/supabase-env.json"
+          supabase stop
