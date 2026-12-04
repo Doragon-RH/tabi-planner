@@ -3,10 +3,10 @@ name: Supabase Integration CI
 on:
   pull_request:
     branches: [main, develop]
-    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/supabase_integration.py", ".github/workflows/supabase-integration-ci.yml"]
+    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/**", "backend/app/services/optimization/**", "backend/uv.lock", "backend/pyproject.toml", ".github/workflows/supabase-integration-ci.yml"]
   push:
     branches: [main, develop]
-    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/supabase_integration.py", ".github/workflows/supabase-integration-ci.yml"]
+    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/**", "backend/app/services/optimization/**", "backend/uv.lock", "backend/pyproject.toml", ".github/workflows/supabase-integration-ci.yml"]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,7 @@ jobs:
         run: |
           python -m pip install uv==0.13.12
           uv sync --locked
+          uv pip install --no-deps --require-hashes --only-binary :all: -r scripts/queue-test-requirements.txt
       - name: Start only disposable local services
         run: |
           supabase start --help
@@ -44,9 +45,9 @@ jobs:
           done
           echo "::error::Disposable local stack did not become ready"
           exit 1
-      - name: Run Auth and Data API integration test
+      - name: Run Auth, Data API and shared queue integration test
         working-directory: backend
-        run: uv run --locked python -m scripts.supabase_integration "$RUNNER_TEMP/supabase-env.json"
+        run: uv run --no-sync python -m scripts.supabase_integration "$RUNNER_TEMP/supabase-env.json"
       - name: Cleanup
         if: always()
         run: |
