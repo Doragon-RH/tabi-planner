@@ -23,14 +23,21 @@ def fixture(
     ),
     exceptions: str = "service_id,date,exception_type\nregular,20270406,2\nspecial,20270406,1\n",
     trips: str = "route_id,service_id,trip_id\nA,regular,t1\nA,regular,t2\nB,special,t3\n",
+    stops: str = "stop_id,stop_name,stop_lat,stop_lon\na,A,35,135\nb,B,35.01,135\n",
+    stop_times: str | None = None,
+    timezone: str = "Asia/Tokyo",
 ) -> Path:
     with ZipFile(path, "w") as archive:
         archive.writestr(
             "agency.txt",
-            "agency_name,agency_url,agency_timezone\nFixture,https://example.test,Asia/Tokyo\n",
+            f"agency_name,agency_url,agency_timezone\nFixture,https://example.test,{timezone}\n",
         )
-        archive.writestr("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\n")
-        archive.writestr("stop_times.txt", "trip_id,stop_id,stop_sequence\n")
+        archive.writestr("stops.txt", stops)
+        if stop_times is None:
+            stop_times = "trip_id,stop_id,stop_sequence,arrival_time,departure_time,timepoint\n"
+            for tid in sorted({line.split(",")[-1] for line in trips.splitlines()[1:]}):
+                stop_times += f"{tid},a,1,08:00:00,08:00:00,1\n{tid},b,3,08:10:00,08:10:00,1\n"
+        archive.writestr("stop_times.txt", stop_times)
         archive.writestr("routes.txt", "route_id,route_type\nA,3\nB,2\n")
         archive.writestr("trips.txt", trips)
         if calendar is not None:
@@ -120,3 +127,83 @@ def test_cli_records_provenance_without_certifying_license(
     assert report["archive_sha256"] == sha256(path.read_bytes()).hexdigest()
     assert report["commercial_use_verified"] is False
     assert report["service_audit"]["days"][0]["active_trip_records"] == 2
+
+
+TIMES_HEADER = "trip_id,stop_id,stop_sequence,arrival_time,departure_time,timepoint\n"
+ONE_TRIP = "route_id,service_id,trip_id\nA,regular,t1\n"
+
+
+def test_stop_time_audit_accepts_unsorted_rows_and_next_calendar_day(tmp_path: Path) -> None:
+    path = fixture(
+        tmp_path / "feed.zip",
+        trips=ONE_TRIP,
+        stop_times=(
+            TIMES_HEADER
+            + "t1,b,8,25:01:00,25:02:00,1\n"
+            + "t1,a,2,23:59:00,23:59:00,1\n"
+            + "t1,a,4,,,0\n"
+        ),
+    )
+    report = audit_service_dates(path, (MON,))
+    assert not report.issues
+    assert report.stop_audit is not None
+    assert report.stop_audit.boarding_stops == 2
+    assert report.stop_audit.trips_with_stop_times == 1
+    assert report.stop_audit.stop_time_records == 3
+    assert report.stop_audit.after_midnight_records == 1
+    assert report.stop_audit.untimed_intermediate_records == 1
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "t1,unknown,2,08:10:00,08:10:00,1\n",
+        "unknown,b,2,08:10:00,08:10:00,1\n",
+        "t1,b,1,08:10:00,08:10:00,1\n",
+        "t1,b,-1,08:10:00,08:10:00,1\n",
+        "t1,b,2,07:59:00,08:10:00,1\n",
+        "t1,b,2,08:10:00,08:09:00,1\n",
+        "t1,b,2,08:60:00,08:60:00,1\n",
+        "t1,b,2,,,0\n",
+        "t1,b,2,08:10:00,,0\n",
+        "t1,b,2,,,1\n",
+        "",
+    ],
+)
+def test_invalid_stop_times_make_service_unknown(tmp_path: Path, second: str) -> None:
+    path = fixture(
+        tmp_path / "feed.zip",
+        trips=ONE_TRIP,
+        stop_times=TIMES_HEADER + "t1,a,1,08:00:00,08:00:00,1\n" + second,
+    )
+    report = audit_service_dates(path, (MON,))
+    assert report.issues and report.stop_audit is None
+    assert report.days[0].status == "unknown"
+    assert report.days[0].active_trip_records is None
+
+
+@pytest.mark.parametrize(
+    "stops",
+    [
+        "stop_id,stop_name,stop_lat,stop_lon\na,A,NaN,135\nb,B,35,135\n",
+        "stop_id,stop_name,stop_lat,stop_lon\na,A,35,135\na,B,35,135\n",
+        (
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"
+            "a,A,35,135,0,missing\nb,B,35,135,0,\n"
+        ),
+        (
+            "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n"
+            "a,A,35,135,1,\nb,B,35,135,0,a\n"
+        ),
+    ],
+)
+def test_invalid_stop_references_make_service_unknown(tmp_path: Path, stops: str) -> None:
+    report = audit_service_dates(fixture(tmp_path / "feed.zip", stops=stops), (MON,))
+    assert report.issues
+    assert report.days[0].status == "unknown"
+
+
+def test_unavailable_timezone_is_not_assumed_valid(tmp_path: Path) -> None:
+    path = fixture(tmp_path / "feed.zip", timezone="Not/AZone")
+    report = audit_service_dates(path, (MON,))
+    assert report.days[0].status == "unknown"
