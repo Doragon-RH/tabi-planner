@@ -21,6 +21,7 @@ class CatalogPlace(DomainModel):
     latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
     longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
     category: Category = "other"
+    is_lodging: bool = False
     region: str = Field(default="", max_length=200)
     opening_hours: str | None = Field(default=None, max_length=1000)
 
@@ -66,6 +67,7 @@ class PlaceCatalog:
         *,
         region: str = "",
         category: Category | None = None,
+        lodging: bool | None = False,
         limit: int = 20,
     ) -> list[CatalogPlace]:
         if not 1 <= limit <= 100:
@@ -74,6 +76,8 @@ class PlaceCatalog:
         region_query = normalize(region)
         matches: list[tuple[int, str, CatalogPlace]] = []
         for record in self._records.values():
+            if lodging is not None and record.is_lodging != lodging:
+                continue
             if category is not None and record.category != category:
                 continue
             if region_query and region_query not in normalize(record.region):
