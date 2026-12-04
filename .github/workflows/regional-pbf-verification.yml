@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      SOURCE_URL: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf
+      LATEST_URL: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -36,6 +36,13 @@ jobs:
           uv sync --locked
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y osmium-tool
+      - name: Resolve a dated snapshot without following insecure redirects
+        run: |
+          target=$(curl --fail --silent --show-error --head --proto '=https' \
+            --connect-timeout 10 --max-time 20 --output /dev/null \
+            --write-out '%{redirect_url}' "$LATEST_URL")
+          source=$(cd backend && uv run --locked python -m scripts.geofabrik_source "$target")
+          echo "SOURCE_URL=$source" >> "$GITHUB_ENV"
       - name: Download one public regional PBF snapshot with size and time limits
         run: |
           curl --fail --silent --show-error --location --max-redirs 3 \

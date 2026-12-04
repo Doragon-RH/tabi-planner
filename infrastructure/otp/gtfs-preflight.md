@@ -38,3 +38,10 @@ JSONの stop_audit には乗降可能停留所数、停車レコード数、停�
 地域検証用に「めぐりん」を選ぶ。公式データカタログのCC BY 4.0表示を根拠とし、現行版を無認証公開URLから一度だけ取得する。鍵付きAPIへの切替や登録は行わない。公式カタログ: https://ckan.odpt.org/ja/dataset/tokyo_taito_city_megurin_ccby40 、取得先: https://api-public.odpt.org/api/v4/files/odpt/TokyoTaitoCity/megurinCCBY40.zip?date=current 。クレジットは台東区 / Taito City Office、データ名、CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) と加工内容を記載し、公開時は配布元の最新条件も確認する。
 
 Regional PBF Verificationに独立のGTFS監査jobを追加し、明示実行時だけ取得する。JSTの取得日から7日間、固定停留所・運行便・日付を監査する。元ZIPは20MB上限、取得後消去し、SHA-256を取得版の識別子とする。全件unknownや期間外だけでは成功としない。実際の乗車・運行、他事業者の網羅性、乗換、実地域のOTPグラフ構築、商用サービス全体の利用条件の確認は別途。上野の小範囲の道路グラフは台東区全域のバス経路を網羅しない。取得失敗の場合は未検証とする。
+
+
+### 2026-12-04 実データ取得・監査結果
+
+GitHub Actions run 47345320414 のGTFS監査は成功。配布元: 台東区コミュニティバス（CC BY 4.0表記）。元ZIPのSHA-256: 94c57169a55b4c93aec0cc293a39928c02ca7012b188669ffd578aae59a96274。宣言運行期間2026-03-01〜2027-12-31、JST、4路線、乗降停留所127件、停車レコード8261件、便レコード290件。2026-12-04〜10の各日で有効便レコードは171,119,119,171,171,171,171。監査エラー0件、frequencyなし。実際の運行・乗車人数・商用サービスの適法性を保証する結果ではない。
+
+同runの道路データ取得は、latestのリダイレクトがHTTPを指定したためHTTPS制限で停止。公式の変更告知 https://blog.geofabrik.de/index.php/2025/07/24/download-geofabrik-de-to-use-http-redirects-for-latest-files/ に従い、HEADでリダイレクト先を確認し、同一ホストの関東の日付付きPBFだけHTTPSで直接取得する。別ホスト・資格情報・クエリ等は拒否。HTTP通信を許可する変更はしない。取得成功後に実道路の検証結果を別途記録する。
