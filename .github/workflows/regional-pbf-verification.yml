@@ -4,6 +4,10 @@ name: Regional PBF Verification
 on:
   workflow_dispatch:
     inputs:
+      verify_catalog:
+        description: "Also verify the same regional catalog in disposable PostGIS"
+        type: boolean
+        default: false
       verify_transit:
         description: "Also verify the audited Megurin GTFS in real OTP"
         type: boolean
@@ -24,10 +28,11 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       ((github.event.label.name == 'regional-pbf-verification' ||
-        github.event.label.name == 'regional-transit-verification') &&
+        github.event.label.name == 'regional-transit-verification' ||
+        github.event.label.name == 'regional-catalog-verification') &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     env:
       LATEST_URL: https://download.geofabrik.de/asia/japan/kanto/kanto-latest.osm.pbf
       OTP_IMAGE: docker.io/opentripplanner/opentripplanner:2.10.0
@@ -83,11 +88,31 @@ jobs:
             sleep 1
           done
           exit 1
+      - uses: supabase/setup-cli@v3
+        if: ${{ inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification' }}
+        with:
+          version: 3.5.0
+      - name: Verify the same real regional catalog in disposable PostGIS
+        if: ${{ inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification' }}
+        run: |
+          docker rm -f tabi-osrm-pbf-ci
+          umask 077
+          supabase start --output-format json > "$RUNNER_TEMP/regional-db-start.json"
+          supabase status -o json > "$RUNNER_TEMP/regional-db-status.json"
+          cd backend
+          uv pip install --no-deps --require-hashes --only-binary :all: -r scripts/queue-test-requirements.txt
+          uv run --no-sync python -m scripts.regional_postgis \
+            --directory "$RUNNER_TEMP/regional-pbf" --status "$RUNNER_TEMP/regional-db-status.json"
+      - name: Stop disposable database
+        if: ${{ always() && (inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification') }}
+        run: |
+          rm -f "$RUNNER_TEMP/regional-db-start.json" "$RUNNER_TEMP/regional-db-status.json"
+          if command -v supabase >/dev/null; then supabase stop; fi
       - name: Fetch the reviewed GTFS and prepare a separate full bus-region graph
         if: ${{ inputs.verify_transit || github.event.label.name == 'regional-transit-verification' }}
         working-directory: backend
         run: |
-          docker rm -f tabi-osrm-pbf-ci
+          docker rm -f tabi-osrm-pbf-ci || true
           curl --fail --silent --show-error --location --max-redirs 2 \
             --proto '=https' --proto-redir '=https' --connect-timeout 10 \
             --max-time 60 --max-filesize 20000000 --output "$RUNNER_TEMP/megurin.zip" "$FEED_URL"
