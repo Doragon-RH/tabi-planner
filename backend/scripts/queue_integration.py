@@ -106,8 +106,10 @@ def disposable_queue(url: str) -> Iterator[PostgresJobStore]:
 def fixture() -> tuple[TripDraft, JobRequest]:
     day = date(2027, 4, 1)
     depot = Location(name="depot", latitude=35, longitude=135)
-    lunch = VisitCandidate(location=Location(name="lunch", latitude=35.01, longitude=135))
-    dinner = VisitCandidate(location=Location(name="dinner", latitude=35.02, longitude=135))
+    lunch = VisitCandidate(id=uuid4(), location=Location(name="lunch", latitude=35.01, longitude=135))
+    dinner = VisitCandidate(
+        id=uuid4(), location=Location(name="dinner", latitude=35.02, longitude=135)
+    )
     draft = TripDraft(
         title="Queue fixture",
         date_start=day,
@@ -122,12 +124,22 @@ def fixture() -> tuple[TripDraft, JobRequest]:
         revision=1,
         windows=[
             ActivityEvidence(
-                candidate_id=lunch.id, day=day, kind="lunch",
-                opens=660, closes=780, score=0, source="fixture",
+                candidate_id=lunch.id,
+                day=day,
+                kind="lunch",
+                opens=660,
+                closes=780,
+                score=0,
+                source="fixture",
             ),
             ActivityEvidence(
-                candidate_id=dinner.id, day=day, kind="dinner",
-                opens=900, closes=1080, score=0, source="fixture",
+                candidate_id=dinner.id,
+                day=day,
+                kind="dinner",
+                opens=900,
+                closes=1080,
+                score=0,
+                source="fixture",
             ),
         ],
     )
@@ -150,7 +162,8 @@ def exercise_queue(
         with TestClient(app) as api:
             trip = expect(
                 api.post("/api/v1/trips", headers=h1, json=draft.model_dump(mode="json")),
-                201, "create queue trip",
+                201,
+                "create queue trip",
             ).json()
             path = "/api/v1/trips/" + trip["id"]
             jobs = path + "/optimization-jobs"
@@ -159,20 +172,21 @@ def exercise_queue(
             expect(api.post(jobs, headers=h2, json=body), 404, "other owner submit")
             expect(
                 api.post(jobs, headers=h1, json={**body, "requested_plans": 2}),
-                403, "free plan limit",
+                403,
+                "free plan limit",
             )
             first = expect(api.post(jobs, headers=h1, json=body), 202, "submit").json()
             assert first["state"] == "queued"
-            assert expect(
-                api.post(jobs, headers=h1, json=body), 202, "idempotent submit"
-            ).json()["id"] == first["id"]
+            repeated = expect(api.post(jobs, headers=h1, json=body), 202, "idempotent submit")
+            assert repeated.json()["id"] == first["id"]
             job_path = jobs + "/" + first["id"]
             expect(api.get(job_path, headers=h2), 404, "other owner get")
             expect(api.delete(job_path, headers=h2), 404, "other owner cancel")
             claim = store.claim_next()
             assert claim is not None and str(claim.id) == first["id"]
             assert store.claim_next() is None
-            assert expect(api.get(job_path, headers=h1), 200, "running").json()["state"] == "running"
+            running = expect(api.get(job_path, headers=h1), 200, "running").json()
+            assert running["state"] == "running"
             store.finish(claim, SolveResult(status="no_solution_found"))
             completed = expect(api.get(jobs, headers=h1), 200, "completed").json()
             assert completed["state"] == "completed"
@@ -188,18 +202,16 @@ def exercise_queue(
             claim2 = store.claim_next()
             assert claim2 is not None and str(claim2.id) == second["id"]
             second_path = jobs + "/" + second["id"]
-            assert expect(
-                api.delete(second_path, headers=h1), 200, "cancel running"
-            ).json()["state"] == "cancelled"
+            cancelled = expect(api.delete(second_path, headers=h1), 200, "cancel running")
+            assert cancelled.json()["state"] == "cancelled"
             try:
                 store.finish(claim2, SolveResult(status="no_solution_found"))
             except JobConflict:
                 pass
             else:
                 raise AssertionError("Cancelled lease published a result")
-            assert expect(
-                api.get(second_path, headers=h1), 200, "cancelled state"
-            ).json()["state"] == "cancelled"
+            cancelled = expect(api.get(second_path, headers=h1), 200, "cancelled state")
+            assert cancelled.json()["state"] == "cancelled"
             expect(api.delete(path + "?revision=2", headers=h1), 204, "cascade delete")
             store.purge_trip(UUID(owner), UUID(trip["id"]))
             assert store.claim_next() is None
