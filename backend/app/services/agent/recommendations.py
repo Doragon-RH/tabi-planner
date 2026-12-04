@@ -149,7 +149,12 @@ class OllamaRecommender:
             or parsed.path not in {"", "/"}
             or not model.strip()
             or timeout <= 0
-            or selection_mode not in {"catalog_id", "short_code", "guarded_short_code", "guarded_flat"}
+            or selection_mode not in {
+                "catalog_id",
+                "short_code",
+                "guarded_short_code",
+                "guarded_flat",
+            }
         ):
             raise ValueError("invalid inference configuration")
         self._url = base_url.rstrip("/") + "/api/chat"
