@@ -10,6 +10,8 @@ on:
       - "backend/app/services/routing/geometry.py"
       - "backend/scripts/otp_smoke.py"
       - "backend/scripts/otp_solver_integration.py"
+      - "backend/scripts/regional_otp.py"
+      - "backend/tests/test_regional_otp.py"
       - "backend/app/services/optimization/**"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
@@ -43,18 +45,26 @@ jobs:
         working-directory: backend
         run: |
           uv run --locked python -m scripts.otp_smoke prepare "$RUNNER_TEMP/otp-fixture"
-          osmium cat "$RUNNER_TEMP/otp-fixture/synthetic.osm" -o "$RUNNER_TEMP/otp-fixture/synthetic.osm.pbf"
-          chmod -R a+rX "$RUNNER_TEMP/otp-fixture"
+          osmium cat "$RUNNER_TEMP/otp-fixture/synthetic.osm" \
+            --output-header=generator=tabi-planner-test \
+            --output-header=osmosis_replication_timestamp=2027-01-01T00:00:00Z \
+            -o "$RUNNER_TEMP/otp-fixture/synthetic.osm.pbf"
+          uv run --no-sync python -m scripts.regional_otp prepare \
+            --pbf "$RUNNER_TEMP/otp-fixture/synthetic.osm.pbf" \
+            --feed "$RUNNER_TEMP/otp-fixture/synthetic-gtfs.zip" \
+            --directory "$RUNNER_TEMP/otp-regional-fixture" --synthetic-fixture \
+            --date 2027-04-01 --date 2027-04-02 --date 2027-04-03
+          chmod -R a+rX "$RUNNER_TEMP/otp-regional-fixture"
       - name: Build graph and start loopback-only OTP
         run: |
           docker pull "$OTP_IMAGE"
           docker run --rm --user "$(id -u):$(id -g)" \
             -e JAVA_TOOL_OPTIONS=-Xmx2g \
-            --mount "type=bind,source=$RUNNER_TEMP/otp-fixture,target=/var/opentripplanner" \
+            --mount "type=bind,source=$RUNNER_TEMP/otp-regional-fixture,target=/var/opentripplanner" \
             "$OTP_IMAGE" --build --save
           docker run --rm -d --name tabi-otp-ci -p 127.0.0.1:18080:8080 \
             -e JAVA_TOOL_OPTIONS=-Xmx2g \
-            --mount "type=bind,source=$RUNNER_TEMP/otp-fixture,target=/var/opentripplanner,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/otp-regional-fixture,target=/var/opentripplanner,readonly" \
             "$OTP_IMAGE" --load --serve
           for attempt in $(seq 1 60); do
             if curl --fail --silent --max-time 3 -H 'Content-Type: application/json' \
@@ -67,6 +77,9 @@ jobs:
       - name: Verify actual OTP GTFS GraphQL and timetable waiting
         working-directory: backend
         run: uv run --no-sync python -m scripts.otp_smoke verify
+      - name: Verify regional probe directly against GTFS schedules
+        working-directory: backend
+        run: uv run --no-sync python -m scripts.regional_otp verify --directory "$RUNNER_TEMP/otp-regional-fixture"
       - name: Verify timetable-aware optimization and durable worker results
         working-directory: backend
         run: uv run --no-sync python -m scripts.otp_solver_integration
@@ -75,4 +88,4 @@ jobs:
         run: |
           docker logs tabi-otp-ci || true
           docker rm -f tabi-otp-ci || true
-          rm -rf "$RUNNER_TEMP/otp-fixture"
+          rm -rf "$RUNNER_TEMP/otp-fixture" "$RUNNER_TEMP/otp-regional-fixture"
