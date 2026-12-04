@@ -196,6 +196,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
             <button type="button" className={button} onClick={() => add(candidate.id)} disabled={busy || rowCount >= 300}>営業区間を追加</button>
           </fieldset>;
         })}
+        <p className="text-xs text-slate-600">新版の計算を開始すると、この旅行の旧版の進行中ジョブは取り消されます。旧ワーカーが終了してから新版を処理します。</p>
         <button type="submit" className={button + " bg-emerald-800 text-white"} disabled={busy}>最適化を開始</button>
       </form>}
       {loaded && job && <div className="space-y-3">

@@ -188,11 +188,21 @@ class LocalJobStore:
                 if prior_request != request or prior["draft"] != snapshot:
                     raise JobConflict("Save a new revision before changing calculation input")
                 return self._view(prior)
-            if db.execute(
-                "SELECT 1 FROM jobs WHERE owner=? AND state IN ('queued','running')",
+            newer = db.execute(
+                "SELECT 1 FROM jobs WHERE owner=? AND trip=? AND revision>?",
+                (str(owner), str(trip), request.revision),
+            ).fetchone()
+            if newer is not None:
+                raise JobConflict("A newer revision has already been submitted")
+            previous = db.execute(
+                "SELECT id,trip,revision FROM jobs WHERE owner=? AND state IN ('queued','running')",
                 (str(owner),),
-            ).fetchone():
-                raise JobConflict("One active job per owner")
+            ).fetchone()
+            superseded: str | None = None
+            if previous is not None:
+                if previous["trip"] != str(trip) or previous["revision"] >= request.revision:
+                    raise JobConflict("One active job per owner")
+                superseded = previous["id"]
             recent = db.execute(
                 "SELECT count(*) FROM jobs WHERE owner=? AND created>?",
                 (str(owner), now - 3600),
@@ -201,8 +211,12 @@ class LocalJobStore:
                 "SELECT count(*) FROM jobs WHERE state IN ('queued','running')"
             ).fetchone()[0]
             total = db.execute("SELECT count(*) FROM jobs").fetchone()[0]
-            if recent >= 10 or active >= 50 or total >= 1000:
+            if recent >= 10 or active - int(superseded is not None) >= 50 or total >= 1000:
                 raise JobConflict("Development queue limit reached")
+            if superseded is not None:
+                # Only replace an older revision of this trip after validating the new request.
+                # Keep its running lease until the worker exits, so processes cannot overlap.
+                db.execute("UPDATE jobs SET state='cancelled' WHERE id=?", (superseded,))
             job = uuid4()
             db.execute(
                 """

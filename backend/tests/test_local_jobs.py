@@ -234,3 +234,49 @@ def test_worker_process_failure_is_persisted(
     assert result.result is not None and result.result.status == "failed"
     assert result.result.detail == "Selected routing engine unavailable"
     assert not process_one(store)
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_new_revision_replaces_only_older_job_of_same_trip(tmp_path: Path, running: bool) -> None:
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    other_store = LocalJobStore(tmp_path / "jobs.sqlite")
+    owner, trip = uuid4(), uuid4()
+    draft, request = fixture()
+    old = store.submit(owner, trip, draft, request)
+    claim = store.claim_next() if running else None
+    updated = draft.model_copy(deep=True)
+    updated.candidates[1].priority = "must"
+    request2 = request.model_copy(update={"revision": 2})
+    with pytest.raises(JobConflict, match="One active job"):
+        store.submit(owner, uuid4(), updated, request2)
+    with pytest.raises(ValueError, match="candidate"):
+        missing = request2.model_copy(update={"windows": request.windows[:1]})
+        store.submit(owner, trip, updated, missing)
+    assert store.get(owner, trip, old.id).state == ("running" if running else "queued")
+    with pytest.raises(ValueError, match="one plan"):
+        store.submit(owner, trip, updated, request2.model_copy(update={"requested_plans": 2}))
+    new = other_store.submit(owner, trip, updated, request2)
+    assert new.id != old.id and new.revision == 2
+    assert store.get(owner, trip, old.id).state == "cancelled"
+    assert store.for_revision(owner, trip, 2) == new
+    assert other_store.submit(owner, trip, updated, request2) == new
+    assert store.submit(owner, trip, draft, request).state == "cancelled"
+    if claim is not None:
+        assert other_store.claim_next() is None
+        store.finish(claim, SolveResult(status="infeasible"))
+        assert store.get(owner, trip, old.id).result is None
+    next_claim = other_store.claim_next()
+    assert next_claim is not None and next_claim.id == new.id
+    assert next_claim.draft.candidates[1].priority == "must"
+    other_store.finish(next_claim, SolveResult(status="infeasible"))
+    assert store.get(owner, trip, new.id).state == "completed"
+
+
+def test_older_unsubmitted_revision_cannot_replace_newer_job(tmp_path: Path) -> None:
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    owner, trip = uuid4(), uuid4()
+    draft, request = fixture()
+    new = store.submit(owner, trip, draft, request.model_copy(update={"revision": 2}))
+    with pytest.raises(JobConflict, match="newer revision"):
+        store.submit(owner, trip, draft, request)
+    assert store.get(owner, trip, new.id).state == "queued"

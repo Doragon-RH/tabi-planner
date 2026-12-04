@@ -112,6 +112,12 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   } } : transit ? { ...completed, requested_plans: 1, result: { ...completed.result, plans: [transitPlan] } } : { ...completed, requested_plans: 1 };
   let submitted = false;
   let polls = 0;
+  let revision = 1;
+  let currentDraft = saved.draft;
+  let returnStaleOnce = false;
+  let newSubmitted = false;
+  let patches = 0;
+  const nextJob = { ...queued, id: "55555555-5555-4555-8555-555555555555", revision: 2, requested_plans: 1 };
   await page.route("**/api/v1/trips**", async (route) => {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
@@ -119,6 +125,21 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     const path = new URL(req.url()).pathname;
     if (path.endsWith("/optimization-entitlement")) return route.fulfill({ headers: cors, json: { tier: paid ? "paid" : "free", max_plans: requested } });
     if (path.endsWith("/optimization-jobs")) {
+      if (revision === 2) {
+        if (req.method() === "POST") {
+          const body = req.postDataJSON();
+          expect(body.revision).toBe(2);
+          expect(body.requested_plans).toBe(1);
+          expect(body.windows.map((w: { candidate_id: string }) => w.candidate_id)).toEqual(candidates.map(c => c.id));
+          newSubmitted = true;
+          return route.fulfill({ status: 202, headers: cors, json: nextJob });
+        }
+        if (returnStaleOnce) {
+          returnStaleOnce = false;
+          return route.fulfill({ headers: cors, json: finished });
+        }
+        return route.fulfill({ headers: cors, json: newSubmitted ? { ...nextJob, state: "completed", result: { status: "feasible", plans: [secondPlan], detail: null } } : null });
+      }
       if (req.method() === "POST") {
         const body = req.postDataJSON();
         expect(body.revision).toBe(1);
@@ -141,8 +162,22 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
       }
       return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...job, state: "running" } : multi ? { ...job, state: "completed", result: { status: "infeasible", plans: [], detail: null } } : finished) });
     }
-    if (path === "/api/v1/trips/" + tripId) return route.fulfill({ headers: cors, json: saved });
-    return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision: 1, title: draft.title }] });
+    if (path === "/api/v1/trips/" + tripId) {
+      if (req.method() === "PATCH") {
+        const body = req.postDataJSON();
+        expect(scenario).toBe("single");
+        expect(body.revision).toBe(1);
+        expect(body.draft.candidates).toHaveLength(4);
+        expect(body.draft.candidates[3].priority).toBe("must");
+        patches++;
+        if (patches === 1) return route.fulfill({ status: 409, headers: cors, json: {} });
+        revision = 2;
+        currentDraft = body.draft;
+        returnStaleOnce = true;
+      }
+      return route.fulfill({ headers: cors, json: { ...saved, revision, draft: currentDraft } });
+    }
+    return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision, title: draft.title }] });
   });
   await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
     json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#e2e8f0" } }] },
@@ -241,6 +276,44 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
   if (multi) await expect(section.getByText(/計算モデルの範囲では実行可能な旅程がない/)).toBeVisible();
   else await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+
+  if (scenario === "single") {
+    const candidate = page.locator("#candidate-" + candidates[3].id);
+    const priority = candidate.getByLabel("優先度");
+    await section.getByRole("button", { name: "条件を変更して再計画する" }).click();
+    await priority.selectOption("must");
+    await expect(section).toHaveCount(0);
+    await expect(candidate.getByLabel("候補地", { exact: true })).toHaveValue(names[3]);
+    await page.getByRole("button", { name: "旅行を保存", exact: true }).click();
+    await expect(page.getByText("保存済みの旅行が更新された可能性があります。再取得して確認してください。")).toBeVisible();
+    await expect(priority).toHaveValue("must");
+    await expect(section).toHaveCount(0);
+
+    await openSaved();
+    await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+    await priority.selectOption("must");
+    await page.getByRole("button", { name: "旅行を保存", exact: true }).click();
+    await expect(section.getByRole("alert")).toHaveText("計算結果が現在の旅行と一致しません。");
+    await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toHaveCount(0);
+    await section.getByRole("button", { name: "計算状態を更新" }).click();
+    await expect(section.getByRole("button", { name: "最適化を開始" })).toBeVisible();
+    for (let i = 0; i < names.length; i++) {
+      const group = section.getByRole("group", { name: names[i], exact: true });
+      await group.getByLabel("活動の役割").selectOption(roles[i]);
+      await group.getByLabel("営業開始").fill("09:00");
+      await group.getByLabel("営業終了").fill("20:00");
+      await group.getByLabel("営業時間の確認元").fill("fixture");
+      if (roles[i] === "sightseeing") await group.getByLabel("評価スコア").fill("8");
+    }
+    await section.getByRole("button", { name: "最適化を開始" }).click();
+    await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+    await expect(section.getByText("除外候補なし", { exact: true })).toBeVisible();
+    await expect(section.getByText("任意施設", { exact: true })).toBeVisible();
+    await expect(priority).toHaveValue("must");
+    await expect(page.getByLabel("候補地", { exact: true })).toHaveCount(4);
+    expect(patches).toBe(2);
+    expect(newSubmitted).toBe(true);
+  }
 });
 
 }
