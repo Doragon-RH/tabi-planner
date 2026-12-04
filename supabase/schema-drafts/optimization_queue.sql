@@ -131,7 +131,7 @@ begin
     if (select count(*) from tabi_queue.usage_events
         where owner_id = p_owner and created_at > clock_timestamp() - interval '1 hour') >= 10
        or (select count(*) from tabi_queue.jobs where state in ('queued','running'))
-           - case when active.id is null then 0 else 1 end >= 50
+           - (case when active.id is null then 0 else 1 end) >= 50
        or (select count(*) from tabi_queue.jobs) >= 1000 then
         raise exception 'queue capacity reached' using errcode = '54000';
     end if;

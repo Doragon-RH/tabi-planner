@@ -107,7 +107,11 @@ def main() -> None:
     assert third_claim is not None and third_claim[0] == third_job
 
     # Deleting a trip removes its snapshots in the same transaction; lease survives.
-    sql(f"delete from public.trips where id='{OTHER_TRIP}';")
+    sql(
+        "set role authenticated; "
+        f"set request.jwt.claims = '{{\"sub\":\"{OTHER}\",\"role\":\"authenticated\",\"is_anonymous\":false}}'; "
+        f"delete from public.trips where id='{OTHER_TRIP}';"
+    )
     assert sql(f"select count(*) from tabi_queue.jobs where id='{other_job}';") == "0"
     assert sql(f"select count(*) from tabi_queue.leases where job_id='{other_job}';") == "1"
     assert sql(f"select count(*) from tabi_queue.usage_events where job_id='{other_job}';") == "1"
@@ -131,6 +135,17 @@ def main() -> None:
     sql(ROLE + "select tabi_queue.maintain();")
     assert sql("select count(*) from tabi_queue.jobs;") == "0"
     assert sql("select count(*) from tabi_queue.leases;") == "0"
+
+    # Repeated deletion cannot evade the hourly submission cap.
+    for _ in range(8):
+        temporary_trip = str(uuid4())
+        sql(f"insert into public.trips(id,owner_id,draft) values('{temporary_trip}','{OWNER}','{{}}');")
+        sql(ROLE + submit(OWNER, temporary_trip))
+        sql(f"delete from public.trips where id='{temporary_trip}';")
+    assert sql(f"select count(*) from tabi_queue.usage_events where owner_id='{OWNER}';") == "10"
+    sql(ROLE + submit(OWNER, TRIP, 2), error="queue capacity reached")
+    sql(f"update tabi_queue.usage_events set created_at=clock_timestamp()-interval '1 hour';")
+    assert sql(ROLE + submit(OWNER, TRIP, 2))
     print("Shared PostgreSQL queue draft: owner scope, concurrency, lease, revision and deletion passed")
 
 
