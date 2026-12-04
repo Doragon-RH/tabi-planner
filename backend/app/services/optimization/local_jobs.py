@@ -25,7 +25,6 @@ from app.services.optimization.stay_meal import (
 from app.services.optimization.time_cell import Kind
 from app.services.planning import validate_draft
 
-
 JOB_RETENTION_SECONDS = 7 * 24 * 60 * 60
 RATE_WINDOW_SECONDS = 3600
 LEASE_SECONDS = 120
