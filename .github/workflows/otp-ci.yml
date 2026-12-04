@@ -1,0 +1,72 @@
+name: OTP Integration CI
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "backend/app/services/routing/otp.py"
+      - "backend/app/services/routing/gtfs*.py"
+      - "backend/app/services/routing/contracts.py"
+      - "backend/app/services/routing/geometry.py"
+      - "backend/scripts/otp_smoke.py"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - ".github/workflows/otp-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-transit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OTP_IMAGE: docker.io/opentripplanner/opentripplanner:2.10.0
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install locked backend and local fixture converter
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.13.12
+          uv sync --locked
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y osmium-tool
+          osmium --version
+      - name: Generate only synthetic GTFS and OSM inputs
+        working-directory: backend
+        run: |
+          uv run --locked python -m scripts.otp_smoke prepare "$RUNNER_TEMP/otp-fixture"
+          osmium cat "$RUNNER_TEMP/otp-fixture/synthetic.osm" -o "$RUNNER_TEMP/otp-fixture/synthetic.osm.pbf"
+          chmod -R a+rX "$RUNNER_TEMP/otp-fixture"
+      - name: Build graph and start loopback-only OTP
+        run: |
+          docker pull "$OTP_IMAGE"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e JAVA_TOOL_OPTIONS=-Xmx2g \
+            --mount "type=bind,source=$RUNNER_TEMP/otp-fixture,target=/var/opentripplanner" \
+            "$OTP_IMAGE" --build --save
+          docker run --rm -d --name tabi-otp-ci -p 127.0.0.1:18080:8080 \
+            -e JAVA_TOOL_OPTIONS=-Xmx2g \
+            --mount "type=bind,source=$RUNNER_TEMP/otp-fixture,target=/var/opentripplanner,readonly" \
+            "$OTP_IMAGE" --load --serve
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 3 -H 'Content-Type: application/json' \
+              -d '{"query":"{ __typename }"}' http://127.0.0.1:18080/otp/gtfs/v1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify actual OTP GTFS GraphQL and timetable waiting
+        working-directory: backend
+        run: uv run --locked python -m scripts.otp_smoke verify
+      - name: Cleanup
+        if: always()
+        run: |
+          docker logs tabi-otp-ci || true
+          docker rm -f tabi-otp-ci || true
+          rm -rf "$RUNNER_TEMP/otp-fixture"
