@@ -12,10 +12,12 @@ from urllib.parse import urlsplit
 from app.domain.planning import Category
 from app.services.agent.recommendations import (
     ChatRequest,
-    ModelSuggestions,
     OllamaRecommender,
     RecommendationUnavailable,
+    SelectionMode,
     chat_request,
+    model_keys,
+    selection_keys,
 )
 from app.services.places.catalog import CatalogPlace, PlaceCatalog
 
@@ -113,6 +115,7 @@ def evaluate_case(
     model: str,
     timeout: float,
     request: ChatRequest,
+    selection_mode: SelectionMode = "catalog_id",
 ) -> Trial:
     candidates = catalog.recommendation_candidates(
         case.interests,
@@ -121,6 +124,7 @@ def evaluate_case(
         excluded_ids=case.excluded,
     )
     shortlist = {place.catalog_id for place in candidates}
+    keys = selection_keys(candidates, selection_mode)
     raw_unknown = raw_duplicates = calls = 0
 
     def observed(url: str, body: dict[str, Any], limit: float) -> dict[str, Any]:
@@ -129,15 +133,16 @@ def evaluate_case(
         result = request(url, body, limit)
         # Count model output before the production adapter drops unknown/duplicate IDs.
         try:
-            items = ModelSuggestions.model_validate_json(result["message"]["content"])
+            raw_ids = model_keys(result, selection_mode)
         except (KeyError, TypeError, ValueError):
             return result
-        raw_ids = [item.catalog_id for item in items.suggestions]
-        raw_unknown = sum(identity not in shortlist for identity in raw_ids)
+        raw_unknown = sum(identity not in keys for identity in raw_ids)
         raw_duplicates = len(raw_ids) - len(set(raw_ids))
         return result
 
-    recommender = OllamaRecommender(base_url, model, request=observed, timeout=timeout)
+    recommender = OllamaRecommender(
+        base_url, model, request=observed, timeout=timeout, selection_mode=selection_mode
+    )
     started = monotonic()
     returned: set[str] = set()
     try:
@@ -176,6 +181,7 @@ def evaluate(
     repeats: int = 1,
     timeout: float = 60,
     request: ChatRequest = chat_request,
+    selection_mode: SelectionMode = "catalog_id",
 ) -> list[Trial]:
     validate_local_url(base_url)
     if not 1 <= repeats <= 3 or not 1 <= timeout <= 60:
@@ -184,7 +190,9 @@ def evaluate(
     trials: list[Trial] = []
     for repeat in range(1, repeats + 1):
         for case in cases:
-            trials.append(evaluate_case(catalog, case, repeat, base_url, model, timeout, request))
+            trials.append(
+                evaluate_case(catalog, case, repeat, base_url, model, timeout, request, selection_mode)
+            )
     return trials
 
 
@@ -212,9 +220,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:11434")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument(
+        "--selection-mode", choices=["catalog_id", "short_code"], default="catalog_id"
+    )
     args = parser.parse_args(argv)
     try:
-        trials = evaluate(args.base_url, args.model, repeats=args.repeat, timeout=args.timeout)
+        trials = evaluate(
+            args.base_url,
+            args.model,
+            repeats=args.repeat,
+            timeout=args.timeout,
+            selection_mode=args.selection_mode,
+        )
     except ValueError as exc:
         parser.error(str(exc))
     print(
@@ -222,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "dataset": "synthetic-ja-v1",
                 "model_tag_requested": args.model,
+                "selection_mode": args.selection_mode,
                 "repeat": args.repeat,
                 "timeout_seconds": args.timeout,
                 "summary": summarize(trials),
