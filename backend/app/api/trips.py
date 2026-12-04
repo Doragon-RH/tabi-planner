@@ -26,7 +26,7 @@ from app.services.billing.entitlements import (
     resolve_entitlement,
 )
 from app.services.optimization.jobs import JobConflict, JobNotFound
-from app.services.optimization.local_jobs import JobRequest, JobView, LocalJobStore
+from app.services.optimization.queue_contracts import JobQueue, JobRequest, JobView
 from app.services.persistence.trips import (
     StorageUnavailable,
     StoredTrip,
@@ -59,7 +59,7 @@ def configured_services() -> tuple[SupabaseAuth, TripStore]:
 def create_trips_router(
     services: Callable[[], tuple[SupabaseAuth, TripStore]] = configured_services,
     *,
-    jobs: LocalJobStore | None = None,
+    jobs: JobQueue | None = None,
     grant_source: Callable[[UUID, UUID], tuple[PaidGrant, ...]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["trips"])

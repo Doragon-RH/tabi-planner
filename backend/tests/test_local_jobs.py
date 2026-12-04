@@ -18,6 +18,7 @@ from app.services.optimization.contracts import SolveResult
 from app.services.optimization.jobs import JobConflict, JobNotFound
 from app.services.optimization.local_jobs import (
     JOB_RETENTION_SECONDS,
+    LEASE_SECONDS,
     RATE_WINDOW_SECONDS,
     ActivityEvidence,
     JobRequest,
@@ -434,3 +435,39 @@ def test_authenticated_trip_delete_coordinates_job_cleanup(
             if mode == "cleanup_failure":
                 assert response.json()["detail"] == "Trip deleted; local job cleanup failed"
                 assert client.get(path, headers=token).status_code == 404
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_finish_at_exact_lease_expiry_cannot_publish_even_without_prior_poll(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancelled: bool
+) -> None:
+    now = 2_000_000.0
+    monkeypatch.setattr("app.services.optimization.local_jobs.time", lambda: now)
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    owner, trip = uuid4(), uuid4()
+    draft, request = fixture()
+    first = store.submit(owner, trip, draft, request)
+    claim = store.claim_next()
+    assert claim is not None
+    if cancelled:
+        store.cancel(owner, trip, first.id)
+    now += LEASE_SECONDS
+    with pytest.raises(JobConflict, match="lease"):
+        store.finish(claim, SolveResult(status="infeasible"))
+    # Check persisted state without invoking another maintenance call.
+    with closing(sqlite3.connect(store.path)) as db:
+        row = db.execute(
+            "SELECT state,lease,result FROM jobs WHERE id=?", (str(first.id),)
+        ).fetchone()
+    assert row is not None and row[1] is None
+    if cancelled:
+        assert row == ("cancelled", None, None)
+    else:
+        assert row[0] == "failed"
+        assert SolveResult.model_validate_json(row[2]).detail == "Worker lease expired"
+    next_job = store.submit(owner, trip, draft, request.model_copy(update={"revision": 2}))
+    next_claim = store.claim_next()
+    assert next_claim is not None and next_claim.id == next_job.id
+    with pytest.raises(JobConflict, match="lease"):
+        store.finish(claim, SolveResult(status="infeasible"))
+    store.finish(next_claim, SolveResult(status="infeasible"))
