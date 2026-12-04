@@ -96,9 +96,7 @@ def test_route_checks_use_local_estimates_and_flag_distant_snaps(
         return {"code": "Ok", "waypoints": [{"distance": next(distances)}]}
 
     geometry = RouteGeometry(
-        paths=(
-            RoutePath(mode="CAR", coordinates=((139.77, 35.709), (139.772, 35.71))),
-        )
+        paths=(RoutePath(mode="CAR", coordinates=((139.77, 35.709), (139.772, 35.71))),)
     )
     cost = TravelCost(120, 800, geometry=geometry)
     matrix_cost = TravelCost(120, 800)

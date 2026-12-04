@@ -69,8 +69,7 @@ def inspect_xml(raw: bytes) -> tuple[str, str, int, list[dict[str, Any]]]:
     if datetime.fromisoformat(version.replace("Z", "+00:00")).utcoffset() is None:
         raise ValueError("OSM timestamp must include a timezone")
     roads = sum(
-        any(tag.get("k") == "highway" for tag in way.findall("tag"))
-        for way in root.findall("way")
+        any(tag.get("k") == "highway" for tag in way.findall("tag")) for way in root.findall("way")
     )
     if roads == 0:
         raise ValueError("No road ways in regional snapshot")
