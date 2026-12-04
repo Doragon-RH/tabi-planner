@@ -40,7 +40,11 @@ class ScheduledTravelLookup:
         def lookup(origin: str, destination: str, minute: int) -> float | None:
             if monotonic() >= self._deadline:
                 raise TimeoutError("Scheduled route deadline exceeded")
-            if not 0 <= minute < 1440 or origin not in self._sites or destination not in self._sites:
+            if (
+                not 0 <= minute < 1440
+                or origin not in self._sites
+                or destination not in self._sites
+            ):
                 raise ValueError("Invalid scheduled route query")
             start, end = self._sites[origin], self._sites[destination]
             if start == end:

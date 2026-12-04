@@ -33,9 +33,7 @@ def test_timed_network_retains_later_starts_and_uses_departure_cell() -> None:
 
 def test_scheduled_solver_accounts_for_waiting_and_preserves_mandatory_visit() -> None:
     pytest.importorskip("gurobipy")
-    day = replace(
-        example(), travel_minutes={}, travel_at=scheduled_cost, max_travel_minutes=60
-    )
+    day = replace(example(), travel_minutes={}, travel_at=scheduled_cost, max_travel_minutes=60)
     result = solve_day(day)
     assert result.status == "feasible", result.detail
     assert [v.activity_id for v in result.visits] == ["lunch", "sight", "dinner"]
