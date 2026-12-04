@@ -95,10 +95,16 @@ def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def prepare(raw: bytes, directory: Path, *, downloaded: bool) -> dict[str, Any]:
+def prepare(
+    raw: bytes, directory: Path, *, downloaded: bool, synthetic: bool = False
+) -> dict[str, Any]:
     version, attribution, roads, rows = inspect_xml(raw)
+    fixture = ElementTree.fromstring(raw).get("generator") == "tabi-planner-test"
+    if synthetic != fixture or (synthetic and downloaded):
+        raise ValueError("Synthetic fixtures require explicit offline fixture mode")
+    license_name = "test-only" if synthetic else "ODbL-1.0"
     records, skipped = convert(
-        "osm", {"elements": rows}, dataset_version=version, license_name="ODbL-1.0", region=REGION
+        "osm", {"elements": rows}, dataset_version=version, license_name=license_name, region=REGION
     )
     if len(records) < 3:
         raise ValueError("Regional catalog requires at least three named supported facilities")
@@ -114,16 +120,19 @@ def prepare(raw: bytes, directory: Path, *, downloaded: bool) -> dict[str, Any]:
         encoded,
         source="osm",
         dataset_version=version,
-        license_name="ODbL-1.0",
+        license_name=license_name,
         region=REGION,
         expectations=[],
     )
+    source_mode = "overpass_download" if downloaded else "operator_supplied_xml"
+    if synthetic:
+        source_mode = "synthetic_fixture"
     report.update(
         {
-            "source_mode": "overpass_download" if downloaded else "operator_supplied_xml",
+            "source_mode": source_mode,
             "source_url": ENDPOINT if downloaded else None,
             "attribution": attribution,
-            "license_reference": "https://www.openstreetmap.org/copyright",
+            "license_reference": None if synthetic else "https://www.openstreetmap.org/copyright",
             "prepared_at": datetime.now(UTC).isoformat(),
             "bbox_south_west_north_east": BBOX,
             "road_ways": roads,
@@ -168,7 +177,7 @@ def search_checks(directory: Path, records: list[CatalogPlace]) -> list[dict[str
                 and evidence["longitude"] == record.longitude
                 and evidence["dataset_version"] == record.dataset_version
                 and evidence["source_url"] == record.source_url
-                and evidence["license"] == "ODbL-1.0"
+                and evidence["license"] == record.license
             )
             checks.append(
                 {
@@ -291,10 +300,13 @@ def main() -> int:
     source.add_argument("--download", action="store_true")
     source.add_argument("--input", type=Path)
     collect.add_argument("--directory", type=Path, required=True)
+    collect.add_argument("--synthetic-fixture", action="store_true")
     validate = sub.add_parser("verify")
     validate.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "prepare":
+        if args.synthetic_fixture and args.download:
+            parser.error("Fixture mode requires offline input")
         if args.directory.exists():
             parser.error("Choose a new directory before fetching data")
         if args.download:
@@ -302,7 +314,9 @@ def main() -> int:
         else:
             with args.input.open("rb") as stream:
                 raw = stream.read(MAX_XML_BYTES + 1)
-        report = prepare(raw, args.directory, downloaded=args.download)
+        report = prepare(
+            raw, args.directory, downloaded=args.download, synthetic=args.synthetic_fixture
+        )
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     report = verify(args.directory)

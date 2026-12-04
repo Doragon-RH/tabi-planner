@@ -17,7 +17,7 @@ from scripts.regional_osm import (
 )
 
 # Entirely synthetic XML at the test bbox; never advertised as a real facility.
-XML = b"""<osm version="0.6">
+XML = b"""<osm version="0.6" generator="tabi-planner-test">
 <note>Fixture attribution (not actual OSM data)</note>
 <meta osm_base="2027-01-01T00:00:00Z"/>
 <node id="1" lat="35.709" lon="139.770"><tag k="name" v="Fixture Cafe"/>
@@ -38,10 +38,14 @@ def test_prepare_and_search_round_trip(tmp_path: Path) -> None:
     assert roads == 1
     assert [row["id"] for row in rows] == [1, 2, 3]
     directory = tmp_path / "region"
-    report = prepare(XML, directory, downloaded=False)
+    report = prepare(XML, directory, downloaded=False, synthetic=True)
     assert report["accepted"] == 3
     assert report["lodging_records"] == 1
-    assert report["source_mode"] == "operator_supplied_xml"
+    assert report["source_mode"] == "synthetic_fixture"
+    assert report["license"] == "test-only"
+    assert report["license_reference"] is None
+    with pytest.raises(ValueError, match="fixture mode"):
+        prepare(XML, tmp_path / "not-real", downloaded=False)
     assert report["independent_facility_truth_verified"] is False
     records = [
         CatalogPlace.model_validate(item)
@@ -52,7 +56,7 @@ def test_prepare_and_search_round_trip(tmp_path: Path) -> None:
     assert all(c["search_found"] and c["source_matches"] for c in checks)
     assert len(select_samples(records)) == 3
     with pytest.raises(FileExistsError):
-        prepare(XML, directory, downloaded=False)
+        prepare(XML, directory, downloaded=False, synthetic=True)
 
 
 @pytest.mark.parametrize(
@@ -82,7 +86,7 @@ def test_route_checks_use_local_estimates_and_flag_distant_snaps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory = tmp_path / "region"
-    prepare(XML, directory, downloaded=False)
+    prepare(XML, directory, downloaded=False, synthetic=True)
     records = [
         CatalogPlace.model_validate(item)
         for item in json.loads((directory / "catalog.json").read_bytes())
