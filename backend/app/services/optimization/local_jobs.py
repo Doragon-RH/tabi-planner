@@ -1,0 +1,271 @@
+"""Durable, single-host development queue. Never enable in a public deployment."""
+
+import os
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from time import time
+from typing import Self
+from uuid import UUID, uuid4
+
+from pydantic import Field, model_validator
+
+from app.domain.planning import DomainModel, TripDraft
+from app.services.optimization.contracts import SolveResult, validate_result
+from app.services.optimization.draft_time_cell import ActivityWindow
+from app.services.optimization.jobs import JobConflict, JobNotFound, JobState
+from app.services.optimization.time_cell import Kind
+from app.services.planning import validate_draft
+
+
+class ActivityEvidence(DomainModel):
+    candidate_id: UUID
+    day: date
+    kind: Kind
+    opens: int = Field(ge=0, lt=1440)
+    closes: int = Field(gt=0, le=1440)
+    score: float = Field(ge=0, le=100, allow_inf_nan=False)
+    source: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def check_window(self) -> Self:
+        if self.opens >= self.closes:
+            raise ValueError("Opening window is empty")
+        if self.kind in {"lunch", "dinner"} and self.score != 0:
+            raise ValueError("Meal score must be zero")
+        return self
+
+    def window(self) -> ActivityWindow:
+        return ActivityWindow(
+            self.candidate_id, self.day, self.kind, self.opens, self.closes, self.score, self.source
+        )
+
+
+class JobRequest(DomainModel):
+    revision: int = Field(ge=1)
+    requested_plans: int = Field(default=1, ge=1, le=3)
+    windows: list[ActivityEvidence] = Field(min_length=1, max_length=300)
+
+
+class JobView(DomainModel):
+    id: UUID
+    trip_id: UUID
+    revision: int
+    state: JobState
+    result: SolveResult | None = None
+
+
+@dataclass(frozen=True)
+class Claim:
+    id: UUID
+    lease: UUID
+    draft: TripDraft
+    request: JobRequest
+
+
+def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
+    if validate_draft(draft).status != "ready_for_route_lookup":
+        raise ValueError("Trip conditions are incomplete")
+    if len(draft.days) != 1 or draft.transport != "car" or draft.meal_suggestions:
+        raise ValueError("Development solver supports one driving day and explicit meal candidates")
+    ids = {c.id for c in draft.candidates}
+    if {w.candidate_id for w in request.windows} != ids:
+        raise ValueError("Every candidate needs explicit activity evidence")
+    if any(w.day != draft.days[0].date for w in request.windows):
+        raise ValueError("Activity evidence does not match travel date")
+    if not {"lunch", "dinner"} <= {w.kind for w in request.windows}:
+        raise ValueError("Lunch and dinner candidates are required")
+    keys = {(w.candidate_id, w.kind, w.opens, w.closes) for w in request.windows}
+    if len(keys) != len(request.windows):
+        raise ValueError("Duplicate activity windows")
+    ordered = sorted(
+        request.windows,
+        key=lambda w: (str(w.candidate_id), w.kind, w.opens, w.closes),
+    )
+    return request.model_copy(update={"windows": ordered}, deep=True)
+
+
+class LocalJobStore:
+    """Local SQLite only. No credentials, network calls or solver execution here."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
+        with closing(self._connect()) as db, db:
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    trip TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    draft TEXT NOT NULL,
+                    request TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    result TEXT,
+                    created REAL NOT NULL,
+                    claimed REAL,
+                    lease TEXT,
+                    UNIQUE (owner, trip, revision)
+                )
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=5)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @staticmethod
+    def _view(row: sqlite3.Row) -> JobView:
+        return JobView(
+            id=UUID(row["id"]),
+            trip_id=UUID(row["trip"]),
+            revision=row["revision"],
+            state=row["state"],
+            result=SolveResult.model_validate_json(row["result"]) if row["result"] else None,
+        )
+
+    @staticmethod
+    def _owned(db: sqlite3.Connection, owner: UUID, trip: UUID, job: UUID) -> sqlite3.Row:
+        row = db.execute(
+            "SELECT * FROM jobs WHERE owner=? AND trip=? AND id=?",
+            (str(owner), str(trip), str(job)),
+        ).fetchone()
+        if row is None:
+            raise JobNotFound("Job not found")
+        if not isinstance(row, sqlite3.Row):
+            raise RuntimeError("Unexpected job row type")
+        return row
+
+    def submit(self, owner: UUID, trip: UUID, draft: TripDraft, request: JobRequest) -> JobView:
+        if request.requested_plans != 1:
+            raise ValueError("Only one plan is authorized")
+        request = checked_request(draft, request)
+        payload = request.model_dump_json()
+        snapshot = draft.model_dump_json()
+        now = time()
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT * FROM jobs WHERE owner=? AND trip=? AND revision=?",
+                (str(owner), str(trip), request.revision),
+            ).fetchone()
+            if prior is not None:
+                if prior["request"] != payload or prior["draft"] != snapshot:
+                    raise JobConflict("Save a new revision before changing calculation input")
+                return self._view(prior)
+            if db.execute(
+                "SELECT 1 FROM jobs WHERE owner=? AND state IN ('queued','running')",
+                (str(owner),),
+            ).fetchone():
+                raise JobConflict("One active job per owner")
+            recent = db.execute(
+                "SELECT count(*) FROM jobs WHERE owner=? AND created>?",
+                (str(owner), now - 3600),
+            ).fetchone()[0]
+            active = db.execute(
+                "SELECT count(*) FROM jobs WHERE state IN ('queued','running')"
+            ).fetchone()[0]
+            total = db.execute("SELECT count(*) FROM jobs").fetchone()[0]
+            if recent >= 10 or active >= 50 or total >= 1000:
+                raise JobConflict("Development queue limit reached")
+            job = uuid4()
+            db.execute(
+                """
+                INSERT INTO jobs (id,owner,trip,revision,draft,request,state,created)
+                VALUES (?,?,?,?,?,?,'queued',?)
+                """,
+                (str(job), str(owner), str(trip), request.revision, snapshot, payload, now),
+            )
+            return self._view(self._owned(db, owner, trip, job))
+
+    def for_revision(self, owner: UUID, trip: UUID, revision: int) -> JobView | None:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM jobs WHERE owner=? AND trip=? AND revision=?",
+                (str(owner), str(trip), revision),
+            ).fetchone()
+            return None if row is None else self._view(row)
+
+    def get(self, owner: UUID, trip: UUID, job: UUID) -> JobView:
+        with closing(self._connect()) as db:
+            return self._view(self._owned(db, owner, trip, job))
+
+    def cancel(self, owner: UUID, trip: UUID, job: UUID) -> JobView:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._owned(db, owner, trip, job)
+            if row["state"] not in {"queued", "running"}:
+                raise JobConflict("Job is not active")
+            db.execute("UPDATE jobs SET state='cancelled' WHERE id=?", (str(job),))
+            return self._view(self._owned(db, owner, trip, job))
+
+    def claim_next(self) -> Claim | None:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            # A dead worker is fenced off, never automatically charged/executed twice.
+            db.execute(
+                """
+                UPDATE jobs SET state=CASE WHEN state='running' THEN 'failed' ELSE state END,
+                  result=CASE WHEN state='running' THEN ? ELSE result END, lease=NULL
+                WHERE lease IS NOT NULL AND claimed < ?
+                """,
+                (
+                    SolveResult(status="failed", detail="Worker lease expired").model_dump_json(),
+                    time() - 120,
+                ),
+            )
+            if db.execute("SELECT 1 FROM jobs WHERE lease IS NOT NULL").fetchone():
+                return None
+            row = db.execute(
+                "SELECT * FROM jobs WHERE state='queued' ORDER BY created,id LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            lease = uuid4()
+            db.execute(
+                "UPDATE jobs SET state='running', lease=?, claimed=? WHERE id=?",
+                (str(lease), time(), row["id"]),
+            )
+            return Claim(
+                UUID(row["id"]),
+                lease,
+                TripDraft.model_validate_json(row["draft"]),
+                JobRequest.model_validate_json(row["request"]),
+            )
+
+    def finish(self, claim: Claim, result: SolveResult) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM jobs WHERE id=? AND lease=?", (str(claim.id), str(claim.lease))
+            ).fetchone()
+            if row is None:
+                raise JobConflict("Worker lease is no longer valid")
+            if row["state"] == "cancelled":
+                db.execute("UPDATE jobs SET lease=NULL WHERE id=?", (str(claim.id),))
+                return
+            if row["state"] != "running":
+                raise JobConflict("Job is not running")
+            # Validate against the persisted snapshot, not caller-supplied state.
+            draft = TripDraft.model_validate_json(row["draft"])
+            if len(result.plans) > 1:
+                raise ValueError("Too many plans")
+            validate_result(draft, result)
+            state = "failed" if result.status == "failed" else "completed"
+            db.execute(
+                "UPDATE jobs SET state=?, result=?, lease=NULL WHERE id=?",
+                (state, result.model_dump_json(), str(claim.id)),
+            )
+
+
+def configured_local_jobs() -> LocalJobStore | None:
+    if os.environ.get("APP_ENV", "local") != "local":
+        return None
+    path = os.environ.get("LOCAL_OPTIMIZATION_DB", "")
+    return LocalJobStore(Path(path)) if path else None

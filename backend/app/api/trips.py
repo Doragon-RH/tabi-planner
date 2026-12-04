@@ -16,6 +16,8 @@ from app.services.auth.supabase import (
     InvalidCredentials,
     SupabaseAuth,
 )
+from app.services.optimization.jobs import JobConflict, JobNotFound
+from app.services.optimization.local_jobs import JobRequest, JobView, LocalJobStore
 from app.services.persistence.trips import (
     StorageUnavailable,
     StoredTrip,
@@ -47,6 +49,8 @@ def configured_services() -> tuple[SupabaseAuth, TripStore]:
 
 def create_trips_router(
     services: Callable[[], tuple[SupabaseAuth, TripStore]] = configured_services,
+    *,
+    jobs: LocalJobStore | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["trips"])
     bearer = HTTPBearer(auto_error=False)
@@ -128,5 +132,51 @@ def create_trips_router(
         except StorageUnavailable as exc:
             raise unavailable() from exc
         return Response(status_code=204)
+
+    if jobs is not None:
+        queue = jobs
+
+        def saved_trip(trip_id: UUID, session: Session) -> StoredTrip:
+            return read(trip_id, session)
+
+        @router.post("/trips/{trip_id}/optimization-jobs", response_model=JobView, status_code=202)
+        def submit_job(trip_id: UUID, request: JobRequest, session: Session) -> JobView:
+            trip = saved_trip(trip_id, session)
+            if trip.revision != request.revision:
+                raise HTTPException(409, "Trip revision changed")
+            if request.requested_plans != 1:
+                raise HTTPException(403, "Only a single plan is available")
+            try:
+                return queue.submit(session[0].id, trip_id, trip.draft, request)
+            except JobConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+        @router.get("/trips/{trip_id}/optimization-jobs", response_model=JobView | None)
+        def current_job(trip_id: UUID, session: Session) -> JobView | None:
+            trip = saved_trip(trip_id, session)
+            return queue.for_revision(session[0].id, trip_id, trip.revision)
+
+        @router.get("/trips/{trip_id}/optimization-jobs/{job_id}", response_model=JobView)
+        def get_job(trip_id: UUID, job_id: UUID, session: Session) -> JobView:
+            trip = saved_trip(trip_id, session)
+            try:
+                job = queue.get(session[0].id, trip_id, job_id)
+            except JobNotFound as exc:
+                raise HTTPException(404, "Job not found") from exc
+            if job.revision != trip.revision:
+                raise HTTPException(409, "Trip revision changed")
+            return job
+
+        @router.delete("/trips/{trip_id}/optimization-jobs/{job_id}", response_model=JobView)
+        def cancel_job(trip_id: UUID, job_id: UUID, session: Session) -> JobView:
+            saved_trip(trip_id, session)
+            try:
+                return queue.cancel(session[0].id, trip_id, job_id)
+            except JobNotFound as exc:
+                raise HTTPException(404, "Job not found") from exc
+            except JobConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
 
     return router
