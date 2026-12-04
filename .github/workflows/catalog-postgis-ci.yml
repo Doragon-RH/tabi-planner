@@ -4,7 +4,11 @@ on:
   pull_request:
     branches: [develop]
     paths:
-      - "backend/app/services/places/postgis_catalog.py"
+      - "backend/app/services/places/**"
+      - "backend/app/api/places.py"
+      - "backend/app/api/recommendations.py"
+      - "backend/app/main.py"
+      - "backend/tests/test_runtime_catalog.py"
       - "backend/scripts/catalog_postgis_integration.py"
       - "backend/tests/test_postgis_catalog.py"
       - "supabase/schema-drafts/catalog.sql"

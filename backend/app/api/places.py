@@ -7,7 +7,8 @@ from pydantic import Field
 
 from app.api.recommendations import create_recommendations_router
 from app.domain.planning import Category, DomainModel
-from app.services.places.catalog import CatalogPlace, PlaceCatalog
+from app.services.places.catalog import CatalogPlace
+from app.services.places.catalog_reader import CatalogReader
 from app.services.places.opening_hours import weekly_windows
 from app.services.places.snapshot import load_catalog as load_catalog
 from app.services.places.snapshot import load_reviewed_catalog
@@ -85,7 +86,7 @@ class SearchResponse(DomainModel):
 
 
 def create_places_router(
-    catalog: PlaceCatalog | None = None,
+    catalog: CatalogReader | None = None,
     *,
     enable_recommendations: bool = True,
     require_reviewed_catalog: bool = False,
@@ -97,7 +98,7 @@ def create_places_router(
     reviewed_path = os.environ.get("PLACE_CATALOG_PATH", "")
     reviewed_digest = os.environ.get("PLACE_CATALOG_SHA256", "")
 
-    def active_catalog() -> PlaceCatalog:
+    def active_catalog() -> CatalogReader:
         if catalog is not None:
             return catalog
         path = reviewed_path if require_reviewed_catalog else os.environ.get("PLACE_CATALOG_PATH")

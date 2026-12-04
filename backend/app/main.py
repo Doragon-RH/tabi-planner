@@ -1,5 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.health import router as health_router
 from app.api.places import create_places_router
@@ -10,6 +11,8 @@ from app.core.config import Settings
 from app.core.http_limits import HostedRequestLimits
 from app.services.billing.local_test_grants import configured_test_grants
 from app.services.optimization.runtime_queue import configured_optimization_jobs
+from app.services.places.catalog_reader import CatalogUnavailable
+from app.services.places.runtime_catalog import configured_local_catalog
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,10 +33,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
+    @application.exception_handler(CatalogUnavailable)
+    async def catalog_unavailable(request: Request, exc: CatalogUnavailable) -> JSONResponse:
+        return JSONResponse({"detail": "Facility catalog unavailable"}, status_code=503)
+
     application.include_router(health_router)
     application.include_router(planning_router)
     application.include_router(
         create_places_router(
+            configured_local_catalog(config.app_env),
             enable_recommendations=config.app_env == "local",
             require_reviewed_catalog=config.app_env != "local",
         )

@@ -11,7 +11,7 @@ from app.services.agent.recommendations import (
     OllamaRecommender,
     RecommendationUnavailable,
 )
-from app.services.places.catalog import PlaceCatalog
+from app.services.places.catalog_reader import CatalogReader
 
 
 class RecommendationInput(DomainModel):
@@ -61,7 +61,7 @@ def configured_recommender() -> OllamaRecommender:
 
 
 def create_recommendations_router(
-    catalog: Callable[[], PlaceCatalog],
+    catalog: Callable[[], CatalogReader],
     recommender: Callable[[], OllamaRecommender] = configured_recommender,
     *,
     enabled: bool = True,

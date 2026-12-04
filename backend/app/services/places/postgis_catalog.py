@@ -175,3 +175,46 @@ class PostgisCatalog:
         parameters.append(limit)
         rows = self.connection.execute(statement, parameters).fetchall()
         return [(CatalogPlace.model_validate(row[0]), float(row[1])) for row in rows]
+
+    def scoped_records(self, region: str, category: Category | None) -> PlaceCatalog:
+        # Keep the existing ranking and distance semantics on bounded regional snapshots.
+        statement = (
+            "select record from tabi_catalog.places "
+            "where digest=%s and not lodging and strpos(region_norm,%s)>0"
+        )
+        parameters: list[object] = [self.digest, normalize(region)]
+        if category is not None:
+            statement += " and category=%s"
+            parameters.append(category)
+        statement += " limit %s"
+        parameters.append(MAX_CATALOG_RECORDS + 1)
+        rows = self.connection.execute(statement, parameters).fetchall()
+        if len(rows) > MAX_CATALOG_RECORDS:
+            raise ValueError("Catalog scope exceeds the regional snapshot bound")
+        return PlaceCatalog(CatalogPlace.model_validate(row[0]) for row in rows)
+
+    def meal_suggestions(
+        self,
+        region: str,
+        anchors: tuple[tuple[float, float], ...],
+        excluded_ids: frozenset[str],
+        excluded_points: frozenset[tuple[float, float]],
+        *,
+        limit: int = 10,
+    ) -> list[tuple[CatalogPlace, float | None]]:
+        return self.scoped_records(region, "restaurant").meal_suggestions(
+            region, anchors, excluded_ids, excluded_points, limit=limit
+        )
+
+    def recommendation_candidates(
+        self,
+        interests: str,
+        *,
+        region: str = "",
+        category: Category | None = None,
+        excluded_ids: frozenset[str] = frozenset(),
+        limit: int = 50,
+    ) -> list[CatalogPlace]:
+        return self.scoped_records(region, category).recommendation_candidates(
+            interests, region=region, category=category, excluded_ids=excluded_ids, limit=limit
+        )
