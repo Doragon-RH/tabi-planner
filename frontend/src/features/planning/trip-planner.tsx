@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { validateTrip, type SearchPlace } from "@/lib/api";
 import { PlaceSearch } from "./place-search";
 import { AiRecommendations } from "./ai-recommendations";
 import { LocationEditor } from "./location-editor";
+import { TripLibrary } from "./trip-library";
 import {
   buildDays, categoryLabels, defaultDwell, emptyDraft, emptyLocation,
   MAX_CANDIDATES, MAX_TRIP_DAYS, priorityLabels,
@@ -34,6 +35,12 @@ export function TripPlanner() {
   const [pending, setPending] = useState(false);
   const [validation, setValidation] = useState<{ snapshot: string; result: DraftValidation } | null>(null);
   const [error, setError] = useState<{ snapshot: string; message: string } | null>(null);
+  const replaceDraft = useCallback((value: TripDraft) => {
+    setDraft(value);
+    setValidation(null);
+    setError(null);
+  }, []);
+  const resetDraft = useCallback(() => replaceDraft(emptyDraft()), [replaceDraft]);
   const snapshot = JSON.stringify(draft);
   const result = validation?.snapshot === snapshot ? validation.result : null;
   const errorMessage = error?.snapshot === snapshot ? error.message : null;
@@ -116,6 +123,7 @@ export function TripPlanner() {
 
   return (
     <div className="space-y-6">
+      <TripLibrary draft={draft} onReplace={replaceDraft} onReset={resetDraft} />
       <Panel step="STEP 01" title="どんな旅にしたい？" description="まだ行き先が決まっていなくても大丈夫。分かることから入力できます。">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm font-medium">旅行の名前（任意）
@@ -280,7 +288,7 @@ export function TripPlanner() {
             <p className="text-sm text-slate-600">候補：必須 {result.priority_counts.must}件 ／ 希望 {result.priority_counts.want}件 ／ 興味 {result.priority_counts.interested}件</p>
           </div>
         )}
-        <p className="mt-4 text-xs leading-relaxed text-slate-500">ここでは入力の確認のみを行います。候補の除外、経路検索、宿泊エリア推薦、実現可能性判定は未実装です。現在の入力内容は保存されず、再読み込みするとリセットされます。</p>
+        <p className="mt-4 text-xs leading-relaxed text-slate-500">ここでは入力の確認のみを行います。候補の除外、経路検索、宿泊エリア推薦、実現可能性判定は未実装です。未保存の入力内容は再読み込みするとリセットされます。</p>
       </Panel>
     </div>
   );
