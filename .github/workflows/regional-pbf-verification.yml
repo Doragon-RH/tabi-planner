@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      LATEST_URL: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf
+      LISTING_URL: https://download.geofabrik.de/asia/japan/kanto.html
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -36,12 +36,13 @@ jobs:
           uv sync --locked
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y osmium-tool
-      - name: Resolve a dated snapshot without following insecure redirects
+      - name: Select a recent dated snapshot from the official listing
         run: |
-          target=$(curl --fail --silent --show-error --head --proto '=https' \
-            --connect-timeout 10 --max-time 20 --output /dev/null \
-            --write-out '%{redirect_url}' "$LATEST_URL")
-          source=$(cd backend && uv run --locked python -m scripts.geofabrik_source "$target")
+          curl --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --max-filesize 1000000 \
+            --output "$RUNNER_TEMP/kanto-index.html" "$LISTING_URL"
+          source=$(cd backend && uv run --locked python -m scripts.geofabrik_source \
+            "$RUNNER_TEMP/kanto-index.html" --today "$(date -u +%F)")
           echo "SOURCE_URL=$source" >> "$GITHUB_ENV"
       - name: Download one public regional PBF snapshot with size and time limits
         run: |
@@ -73,7 +74,7 @@ jobs:
         if: always()
         run: |
           docker rm -f tabi-osrm-pbf-ci || true
-          rm -rf "$RUNNER_TEMP/regional-pbf" "$RUNNER_TEMP/kanto.osm.pbf"
+          rm -rf "$RUNNER_TEMP/regional-pbf" "$RUNNER_TEMP/kanto.osm.pbf" "$RUNNER_TEMP/kanto-index.html"
 
   megurin-schedule-audit:
     if: >-
