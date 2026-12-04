@@ -13,4 +13,4 @@ Supabase CLIでローカル初期化し、migration newでマイグレーショ�
 
 ## 最適化ジョブ共有DB案
 
-optimization_queue.sql は実装前のレビュー用draft。Database CIの使い捨てローカルDBだけで試験する。check_optimization_queue.py は固定名のローカルDockerコンテナに接続し、並行セッション・権限・状態遷移・削除を検証する。本番DBへ適用しない。CLIでmigrationを生成し、RLS・権限とadvisorsを再確認してから正式なmigrationにする。詳細は docs/architecture/optimization-jobs.md。
+optimization_queue.sql はレビュー時点の履歴用draft。正式版はCLI 3.5.0が生成した `supabase/migrations/20261204110720_optimization_queue.sql`。draftは再適用せず、Database CIでは追跡済みmigrationを使う。check_optimization_queue.py は固定名のローカルDockerコンテナに接続し、並行セッション・権限・状態遷移・削除を検証する。本番DBへ適用しない。使い捨て新規DBでRLS・権限・並行実行・lint・advisorsを確認する。詳細は docs/architecture/optimization-jobs.md。

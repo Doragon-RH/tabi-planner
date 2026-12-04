@@ -26,6 +26,8 @@ jobs:
           supabase --version
           test -f supabase/config.jsonc
           test -f supabase/migrations/20261204061756_initial_trips.sql
+          test -f supabase/migrations/20261204110720_optimization_queue.sql
+          sha256sum supabase/migrations/20261204110720_optimization_queue.sql
       - name: Start disposable database
         run: |
           supabase db start --help
@@ -38,13 +40,13 @@ jobs:
         run: |
           supabase db lint --help
           supabase db lint --schema public --level error
+          supabase db lint --schema tabi_queue --level error
           supabase db advisors --help
           supabase db advisors
           supabase migration list --help
           supabase migration list
-      - name: Validate private shared queue draft (local DB only, not a migration)
+      - name: Validate migrated private shared queue (disposable local DB only)
         run: |
-          docker exec -i supabase_db_tabi-planner psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres < supabase/schema-drafts/optimization_queue.sql
           # PostgreSQL 17 role creators may have ADMIN but no SET permission.
           # Only this disposable CI admin gets membership, not Data API roles.
           docker exec -i supabase_db_tabi-planner psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c "grant tabi_queue_service to postgres with set true"
