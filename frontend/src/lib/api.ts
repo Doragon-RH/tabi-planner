@@ -53,6 +53,17 @@ export async function validateTrip(draft: TripDraft): Promise<DraftValidation> {
   return result;
 }
 
+export async function lookupOpeningHours(catalogId: string, day: string, signal: AbortSignal): Promise<unknown> {
+  const params = new URLSearchParams({ catalog_id: catalogId, day });
+  const response = await fetch(apiBaseUrl + "/api/v1/places/opening-hours?" + params, {
+    cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (response.status === 404) throw new Error("施設が現在のカタログにありません。手動確認してください。");
+  if (response.status === 503) throw new Error("施設データが未設定です。営業時間を手動で入力してください。");
+  if (!response.ok) throw new Error("営業時間の取得に失敗しました。");
+  return await response.json();
+}
+
 export type SearchPlace = {
   catalog_id: string;
   name: string;
