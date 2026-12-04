@@ -40,3 +40,15 @@ uv run --locked python -m app.services.places.import_catalog \
 - Overpass JSON: https://wiki.openstreetmap.org/wiki/Overpass_JSON
 
 実地域の取得・独立確認・検索精度の評価が済むまでは地域データ検証完了としない。ネットワーク障害時は架空施設で置き換えない。
+
+
+## 宿泊候補のカタログ検索
+
+GET /api/v1/places/lodging?q=宿泊施設名&region=地域 で宿泊候補のみを検索する。通常の訪問候補検索・AI推薦とは分離し、元の候補優先度に混ぜない。
+
+- OSMのtourism=hotel / hostel / guest_house / motel が付いた名前付きノードを採用する。面・建物の中心座標を宿泊先の出入口とみなさない。
+- Overtureは明示的なhotel分類だけを暫定採用する。現行リリースの実データやその他の宿泊分類は別途確認する。
+- 旧カタログの is_lodging 未設定はfalseとし、宿泊検索を使うには再取り込みが必要。元データとデータ版、ライセンスを維持する。
+- 検索結果は施設・エリア候補であり、空室・価格・チェックイン可能時間を示さない。営業時間タグも予約情報には使わない。
+- 参照: https://wiki.openstreetmap.org/wiki/Key:tourism
+- 実データでの抽出精度・地域網羅性の検証は未完了。

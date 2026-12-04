@@ -25,6 +25,7 @@ def build_query(south: float, west: float, north: float, east: float) -> str:
     filters = (
         '["amenity"~"^(restaurant|cafe|fast_food|food_court)$"]',
         '["tourism"~"^(museum|gallery|attraction|viewpoint|zoo|aquarium)$"]',
+        '["tourism"~"^(hotel|hostel|guest_house|motel)$"]',
         '["leisure"~"^(park|garden|nature_reserve)$"]',
         '["historic"]',
         '["shop"]',

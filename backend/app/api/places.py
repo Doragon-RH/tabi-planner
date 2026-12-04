@@ -16,6 +16,7 @@ class SearchPlace(DomainModel):
     latitude: float
     longitude: float
     category: Category
+    is_lodging: bool = False
     region: str
     source: str
     dataset_version: str
@@ -31,6 +32,7 @@ class SearchPlace(DomainModel):
             latitude=place.latitude,
             longitude=place.longitude,
             category=place.category,
+            is_lodging=place.is_lodging,
             region=place.region,
             source=place.source,
             dataset_version=place.dataset_version,
@@ -84,6 +86,21 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
             places=[
                 SearchPlace.from_catalog(place)
                 for place in active.search(q, region=region, category=category, limit=limit)
+            ]
+        )
+
+    @router.get("/lodging", response_model=SearchResponse)
+    def lodging_search(
+        q: Annotated[str, Query(max_length=200)] = "",
+        region: Annotated[str, Query(max_length=200)] = "",
+        limit: Annotated[int, Query(ge=1, le=20)] = 10,
+    ) -> SearchResponse:
+        if not q.strip() and not region.strip():
+            raise HTTPException(422, "Specify a lodging name or region")
+        return SearchResponse(
+            places=[
+                SearchPlace.from_catalog(place)
+                for place in active_catalog().search(q, region=region, lodging=True, limit=limit)
             ]
         )
 
