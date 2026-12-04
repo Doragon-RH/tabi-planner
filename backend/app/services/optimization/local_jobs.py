@@ -63,6 +63,7 @@ class JobView(DomainModel):
     trip_id: UUID
     revision: int
     state: JobState
+    requested_plans: int = Field(default=1, ge=1, le=3)
     result: SolveResult | None = None
 
 
@@ -144,6 +145,7 @@ class LocalJobStore:
             trip_id=UUID(row["trip"]),
             revision=row["revision"],
             state=row["state"],
+            requested_plans=JobRequest.model_validate_json(row["request"]).requested_plans,
             result=SolveResult.model_validate_json(row["result"]) if row["result"] else None,
         )
 
@@ -159,9 +161,18 @@ class LocalJobStore:
             raise RuntimeError("Unexpected job row type")
         return row
 
-    def submit(self, owner: UUID, trip: UUID, draft: TripDraft, request: JobRequest) -> JobView:
-        if request.requested_plans != 1:
-            raise ValueError("Only one plan is authorized")
+    def submit(
+        self,
+        owner: UUID,
+        trip: UUID,
+        draft: TripDraft,
+        request: JobRequest,
+        *,
+        authorized_max_plans: int = 1,
+    ) -> JobView:
+        # This limit comes from the authenticated server, never from the request body.
+        if not 1 <= authorized_max_plans <= 3 or request.requested_plans > authorized_max_plans:
+            raise ValueError("Requested plans exceed the authorized count (default one plan)")
         request = checked_request(draft, request)
         payload = request.model_dump_json()
         snapshot = draft.model_dump_json()
@@ -272,10 +283,16 @@ class LocalJobStore:
                 raise JobConflict("Job is not running")
             # Validate against the persisted snapshot, not caller-supplied state.
             draft = TripDraft.model_validate_json(row["draft"])
-            if len(result.plans) > 1:
-                raise ValueError("Too many plans")
-            validate_result(draft, result)
             request = JobRequest.model_validate_json(row["request"])
+            if len(result.plans) > request.requested_plans:
+                raise ValueError("Too many plans")
+            if result.status == "feasible" and request.requested_plans > 1:
+                if len(result.plans) == request.requested_plans:
+                    if result.alternative_search != "complete":
+                        raise ValueError("Missing complete alternative search status")
+                elif result.alternative_search not in {"exhausted", "incomplete"}:
+                    raise ValueError("Missing partial alternative search status")
+            validate_result(draft, result)
             for plan in result.plans:
                 validate_lodging_selection(draft, plan, tuple(request.lodging_options))
             state = "failed" if result.status == "failed" else "completed"

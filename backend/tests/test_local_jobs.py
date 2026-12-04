@@ -1,8 +1,8 @@
-from datetime import date, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.api.trips import create_trips_router
 from app.domain.planning import Location, TravelDay, TripDraft, VisitCandidate
 from app.services.auth.supabase import InvalidCredentials, SupabaseAuth
+from app.services.billing.entitlements import PaidGrant
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.jobs import JobConflict, JobNotFound
 from app.services.optimization.local_jobs import ActivityEvidence, JobRequest, LocalJobStore
@@ -120,7 +121,8 @@ def test_input_and_plan_limit(tmp_path: Path) -> None:
     assert store.claim_next() is None
 
 
-def test_authenticated_job_api(tmp_path: Path) -> None:
+@pytest.mark.parametrize("grant_mode", ["none", "paid", "expired", "wrong_owner", "wrong_trip"])
+def test_authenticated_job_api(tmp_path: Path, grant_mode: str) -> None:
     draft, request = fixture()
     owner, other, trip = uuid4(), uuid4(), uuid4()
     revision = 1
@@ -154,7 +156,23 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
     trips = TripStore("https://fixture.example", "sb_publishable_test", request=rows)
     jobs = LocalJobStore(tmp_path / "jobs.sqlite")
     app = FastAPI()
-    app.include_router(create_trips_router(lambda: (auth, trips), jobs=jobs))
+
+    def grants(owner_id: UUID, trip_id: UUID) -> tuple[PaidGrant, ...]:
+        if grant_mode == "none":
+            return ()
+        return (
+            PaidGrant(
+                other if grant_mode == "wrong_owner" else owner,
+                uuid4() if grant_mode == "wrong_trip" else trip,
+                datetime.now(UTC) + timedelta(days=-1 if grant_mode == "expired" else 1),
+            ),
+        )
+
+    app.include_router(
+        create_trips_router(
+            lambda: (auth, trips), jobs=jobs, grant_source=None if grant_mode == "none" else grants
+        )
+    )
     with TestClient(app) as api:
         path = f"/api/v1/trips/{trip}/optimization-jobs"
         payload = request.model_dump(mode="json")
@@ -163,13 +181,27 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
         assert api.post(path, json=payload).status_code == 401
         assert api.post(path, headers=stranger, json=payload).status_code == 404
         assert api.post(path, headers=token, json={**payload, "revision": 2}).status_code == 409
-        assert (
-            api.post(path, headers=token, json={**payload, "requested_plans": 2}).status_code == 403
+        access_path = f"/api/v1/trips/{trip}/optimization-entitlement"
+        assert api.get(access_path, headers=stranger).status_code == 404
+        assert api.get(access_path, headers=token).json()["max_plans"] == (
+            3 if grant_mode == "paid" else 1
         )
+        assert (
+            api.post(path, headers=token, json={**payload, "authorized_max_plans": 3}).status_code
+            == 422
+        )
+        if grant_mode == "paid":
+            payload["requested_plans"] = 2
+        else:
+            assert (
+                api.post(path, headers=token, json={**payload, "requested_plans": 2}).status_code
+                == 403
+            )
         created = api.post(path, headers=token, json=payload)
         assert created.status_code == 202
         job = created.json()
         assert job["state"] == "queued"
+        assert job["requested_plans"] == payload["requested_plans"]
         assert api.get(path, headers=token).json() == job
         assert api.post(path, headers=token, json=payload).json() == job
         detail = path + "/" + job["id"]
@@ -177,6 +209,7 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
         assert api.delete(detail, headers=stranger).status_code == 404
         claim = jobs.claim_next()
         assert claim is not None
+        assert claim.request.requested_plans == payload["requested_plans"]
         jobs.finish(claim, SolveResult(status="infeasible"))
         assert api.get(detail, headers=token).json()["result"]["status"] == "infeasible"
         revision = 2

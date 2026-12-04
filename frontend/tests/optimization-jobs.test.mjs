@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeJob, buildEvidence, buildTripEvidence, buildLodgingEvidence, checkedLodgingCatalog, addLodgingCatalogPlace, lodgingCandidateProblem, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
+import { activeJob, buildEvidence, buildTripEvidence, buildLodgingEvidence, checkedLodgingCatalog, addLodgingCatalogPlace, lodgingCandidateProblem, checkedJob, checkedEntitlement, initialEvidence } from "../src/features/itinerary/job-input.ts";
 
 const candidates = [
   { id: "a", category: "restaurant", location: { name: "昼食" } },
@@ -81,4 +81,16 @@ test("catalog lodging candidates preserve provenance, replace only a blank row a
   assert.equal(addLodgingCatalogPlace(rows, 2, checked), rows);
   assert.equal(lodgingCandidateProblem([partial], 40, checked), "候補数上限");
   assert.equal(addLodgingCatalogPlace([{ location: null, source: "" }], 40, checked).length, 1);
+});
+
+test("paid plan counts must be granted by the server and partial results are explicit", () => {
+  assert.deepEqual(checkedEntitlement({ tier: "free", max_plans: 1 }), { tier: "free", max_plans: 1 });
+  assert.throws(() => checkedEntitlement({ tier: "free", max_plans: 3 }));
+  assert.throws(() => checkedEntitlement({ tier: "paid", max_plans: 4 }));
+  const current = { tripId: "trip", revision: 1 };
+  const job = { id: "job", trip_id: "trip", revision: 1, state: "completed", requested_plans: 3,
+    result: { status: "feasible", plans: [{}], alternative_search: "incomplete" } };
+  assert.equal(checkedJob(job, current).result.plans.length, 1);
+  assert.throws(() => checkedJob({ ...job, result: { ...job.result, alternative_search: "complete" } }, current));
+  assert.throws(() => checkedJob({ ...job, requested_plans: 1, result: { ...job.result, plans: [{}, {}] } }, current));
 });

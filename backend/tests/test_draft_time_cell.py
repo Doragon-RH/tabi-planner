@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from app.services.optimization.draft_time_cell import (
     prepare,
 )
 from app.services.optimization.jobs import InMemoryJobStore
+from app.services.optimization.local_jobs import ActivityEvidence, JobRequest, LocalJobStore
 from app.services.optimization.worker import run_job, submit_authorized
 from app.services.routing.contracts import Coordinate, RoutingUnavailable, TravelCost
 
@@ -165,3 +167,81 @@ def test_real_gurobi_route_recheck_and_required_restaurant() -> None:
     )
     solver = DraftTimeCellSolver(draft, blocked, MatrixFixture())
     assert solver.solve(draft, max_plans=1, deadline=monotonic() + 5).status == "infeasible"
+
+
+def test_multiple_verified_alternatives_share_one_matrix(tmp_path: Path) -> None:
+    pytest.importorskip("gurobipy")
+    draft, windows = fixture()
+    candidate = draft.candidates[3]
+    candidate.category = "restaurant"
+    windows = (*windows[:-1], ActivityWindow(candidate.id, DAY, "dinner", 660, 720, 0, "fixture"))
+    provider = MatrixFixture()
+    result = DraftTimeCellSolver(draft, windows, provider).solve(
+        draft, max_plans=3, deadline=monotonic() + 10
+    )
+    assert result.status == "feasible", result.detail
+    assert result.alternative_search == "exhausted"
+    assert len(result.plans) == 2
+    assert provider.calls == 1
+    assert {plan.visits[-1].candidate_id for plan in result.plans} == {
+        draft.candidates[2].id,
+        candidate.id,
+    }
+    for plan in result.plans:
+        assert plan.travel_legs is not None and len(plan.travel_legs) == 4
+
+    request = JobRequest(
+        revision=1,
+        requested_plans=3,
+        windows=[
+            ActivityEvidence(
+                candidate_id=w.candidate_id,
+                day=w.day,
+                kind=w.kind,
+                opens=w.opens,
+                closes=w.closes,
+                score=w.score,
+                source=w.source,
+            )
+            for w in windows
+        ],
+    )
+    owner, trip = uuid4(), uuid4()
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    job = store.submit(owner, trip, draft, request, authorized_max_plans=3)
+    claim = store.claim_next()
+    assert claim is not None
+    invalid = result.model_copy(update={"alternative_search": "complete"})
+    with pytest.raises(ValueError, match="partial alternative"):
+        store.finish(claim, invalid)
+    store.finish(claim, result)
+    restored = LocalJobStore(tmp_path / "jobs.sqlite").get(owner, trip, job.id)
+    assert restored.requested_plans == 3
+    assert restored.result == result
+
+
+def test_verified_first_plan_survives_later_route_failure() -> None:
+    pytest.importorskip("gurobipy")
+
+    class LaterFailure(MatrixFixture):
+        calls_to_route = 0
+
+        def route(
+            self, origin: Coordinate, destination: Coordinate, departure: datetime
+        ) -> TravelCost | None:
+            self.calls_to_route += 1
+            if self.calls_to_route > 4:
+                raise RoutingUnavailable("fixture")
+            return super().route(origin, destination, departure)
+
+    draft, windows = fixture()
+    candidate = draft.candidates[3]
+    candidate.category = "restaurant"
+    windows = (*windows[:-1], ActivityWindow(candidate.id, DAY, "dinner", 660, 720, 0, "fixture"))
+    result = DraftTimeCellSolver(draft, windows, LaterFailure()).solve(
+        draft, max_plans=2, deadline=monotonic() + 10
+    )
+    assert result.status == "feasible"
+    assert result.alternative_search == "incomplete"
+    assert len(result.plans) == 1
+    assert result.plans[0].travel_legs is not None

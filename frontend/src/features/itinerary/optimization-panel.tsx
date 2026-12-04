@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { getOptimizationJob, startOptimizationJob, cancelOptimizationJob } from "@/lib/api";
+import { getOptimizationJob, getOptimizationEntitlement, startOptimizationJob, cancelOptimizationJob } from "@/lib/api";
 import { browserAuth } from "@/lib/supabase";
 import type { TripDraft } from "../planning/types";
 import { LodgingOptions } from "./lodging-options";
 import { ItineraryComparison } from "./itinerary-comparison";
-import { activeJob, buildTripEvidence, buildLodgingEvidence, checkedJob, initialEvidence, type DatedEvidenceInput, type EvidenceInput, type JobView, type LodgingInput } from "./job-input";
+import { activeJob, buildTripEvidence, buildLodgingEvidence, checkedJob, initialEvidence, type DatedEvidenceInput, type EvidenceInput, type JobView, type LodgingInput, type PlanEntitlement } from "./job-input";
 
 const field = "w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm";
 const button = "rounded-lg border border-emerald-800 px-3 py-2 text-sm font-medium disabled:opacity-50";
@@ -27,6 +27,8 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
     Object.fromEntries(draft.days.filter((day) => day.overnight?.mode === "undecided").map((day) => [
       day.date, [{ location: null, source: "" }],
     ])));
+  const [entitlement, setEntitlement] = useState<PlanEntitlement | null>(null);
+  const [requestedPlans, setRequestedPlans] = useState(1);
   const [job, setJob] = useState<JobView | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,6 +58,12 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
         const value = await getOptimizationJob(token, tripId, controller.signal);
         if (controller.signal.aborted || started !== epoch.current) return;
         const next = value === null ? null : checkedJob(value, version);
+        if (!next) {
+          const access = await getOptimizationEntitlement(token, tripId, controller.signal);
+          if (controller.signal.aborted || started !== epoch.current) return;
+          setEntitlement(access);
+          setRequestedPlans((count) => Math.min(count, access.max_plans));
+        }
         setJob(next);
         setLoaded(true);
         setError("");
@@ -110,7 +118,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!eligible || !loaded || job || action.current) return;
+    if (!eligible || !loaded || job || action.current || !entitlement || requestedPlans > entitlement.max_plans) return;
     let windows, lodging;
     try {
       windows = buildTripEvidence(draft.candidates, draft.days.map((day) => day.date), inputs);
@@ -120,7 +128,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
       return;
     }
     void operate(async () => checkedJob(
-      await startOptimizationJob(await tokenFor(ownerId), tripId, revision, windows, lodging), current
+      await startOptimizationJob(await tokenFor(ownerId), tripId, revision, windows, lodging, requestedPlans), current
     ));
   }
 
@@ -135,12 +143,18 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   return (
     <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
       <h3 className="font-bold">旅程を計算する（開発用）</h3>
-      <p className="text-xs text-slate-600">保存済みの条件で自動車・1案を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
+      <p className="text-xs text-slate-600">保存済みの条件で自動車の旅程を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
       {!eligible && <p className="text-sm text-amber-900">自動車と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
-      {eligible && loaded && !job && <form onSubmit={submit} className="space-y-3">
+      {eligible && loaded && !job && entitlement && <form onSubmit={submit} className="space-y-3">
+        {entitlement.max_plans > 1 ? <label className="block text-sm">生成するプラン数
+          <select className={field} value={requestedPlans} disabled={busy}
+            onChange={(event) => setRequestedPlans(Number(event.target.value))}>
+            {Array.from({ length: entitlement.max_plans }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}案</option>)}
+          </select>
+        </label> : <p className="text-xs text-slate-600">無料プラン：1案</p>}
         <LodgingOptions days={draft.days} region={draft.region} inputs={lodgingInputs} onChange={setLodgingInputs} busy={busy} />
         <p className="text-xs text-slate-600">希望店舗・食事提案を含む各候補の訪問可能日・営業区間・役割を指定します。各日で昼食と夕食を1回ずつ選びます。評価スコアは0〜100で、昼食・夕食は0です。未入力の日は選択対象になりませんが、休業とは限りません。</p>
         {draft.candidates.map((candidate) => {
@@ -170,6 +184,8 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
       </form>}
       {loaded && job && <div className="space-y-3">
         <p role="status" className="text-sm font-medium">{labels[job.state]}</p>
+        {job.result?.status === "feasible" && (job.requested_plans ?? 1) > 1 &&
+          <p className="text-sm">取得したプラン：{job.result.plans.length} / {job.requested_plans}案</p>}
         {activeJob(job) && <button type="button" className={button} disabled={busy} onClick={cancel}>計算を取り消す</button>}
         {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} travelDays={draft.days} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
         {!activeJob(job) && <p className="text-xs text-slate-600">再計画する場合は条件を見直し、旅行を再保存してください。同じ保存版の計算は重複実行しません。</p>}

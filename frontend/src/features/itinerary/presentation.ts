@@ -9,6 +9,7 @@ export type TravelLeg = {
 };
 export type Plan = { visits: PlannedVisit[]; excluded: ExcludedCandidate[]; lodging?: PlannedLodging[]; travel_legs?: TravelLeg[] | null };
 export type SolveResult = {
+  alternative_search?: "complete" | "exhausted" | "incomplete" | null;
   status: "feasible" | "infeasible" | "no_solution_found" | "failed";
   plans: Plan[];
   detail?: string | null;

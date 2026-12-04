@@ -53,13 +53,16 @@ class Plan(DomainModel):
 
 class SolveResult(DomainModel):
     status: SolveStatus
-    plans: list[Plan] = Field(default_factory=list)
+    plans: list[Plan] = Field(default_factory=list, max_length=3)
+    alternative_search: Literal["complete", "exhausted", "incomplete"] | None = None
     detail: str | None = Field(default=None, max_length=1000)
 
 
 def validate_result(draft: TripDraft, result: SolveResult) -> None:
     """Check structural invariants only, never certify actual route feasibility."""
     if result.status != "feasible":
+        if result.alternative_search is not None:
+            raise ValueError("alternative search status requires feasible plans")
         if result.plans:
             raise ValueError("non-feasible status must not contain plans")
         return
@@ -71,7 +74,9 @@ def validate_result(draft: TripDraft, result: SolveResult) -> None:
     candidates = {candidate.id: candidate for candidate in draft.candidates}
     required = {candidate.id for candidate in draft.candidates if candidate.priority == "must"}
     days = {day.date: day for day in draft.days}
-    signatures: set[tuple[tuple[date, UUID, time, time], ...]] = set()
+    signatures: set[
+        tuple[tuple[tuple[date, UUID], ...], tuple[tuple[date, float | None, float | None], ...]]
+    ] = set()
 
     for plan in result.plans:
         nights: set[date] = set()
@@ -96,7 +101,7 @@ def validate_result(draft: TripDraft, result: SolveResult) -> None:
         if not required <= included:
             raise ValueError("mandatory candidate missing")
         last_departure: dict[date, time] = {}
-        signature: list[tuple[date, UUID, time, time]] = []
+        signature: list[tuple[date, UUID]] = []
         for visit in plan.visits:
             day = days.get(visit.day)
             if day is None or day.activity_start is None or day.activity_end is None:
@@ -109,10 +114,19 @@ def validate_result(draft: TripDraft, result: SolveResult) -> None:
             if previous is not None and visit.arrival < previous:
                 raise ValueError("overlapping or out-of-order visits")
             last_departure[visit.day] = visit.departure
-            signature.append((visit.day, visit.candidate_id, visit.arrival, visit.departure))
+            signature.append((visit.day, visit.candidate_id))
         if plan.travel_legs is not None:
             validate_travel_legs(draft, plan)
-        ordered = tuple(sorted(signature))
+        # Same physical visits in the same order are not another plan merely by shifting time.
+        # Fixed lodging cannot vary; distinguish suggested lodging by its actual coordinates.
+        overnight = tuple(
+            sorted(
+                (stay.day, stay.location.latitude, stay.location.longitude)
+                for stay in plan.lodging
+                if stay.mode == "suggested"
+            )
+        )
+        ordered = (tuple(sorted(signature, key=lambda item: item[0])), overnight)
         if ordered in signatures:
             raise ValueError("duplicate plan")
         signatures.add(ordered)

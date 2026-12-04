@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +16,13 @@ from app.services.auth.supabase import (
     AuthUnavailable,
     InvalidCredentials,
     SupabaseAuth,
+)
+from app.services.billing.entitlements import (
+    PaidGrant,
+    PlanAccessDenied,
+    PlanEntitlement,
+    authorize_plan_count,
+    resolve_entitlement,
 )
 from app.services.optimization.jobs import JobConflict, JobNotFound
 from app.services.optimization.local_jobs import JobRequest, JobView, LocalJobStore
@@ -51,6 +59,7 @@ def create_trips_router(
     services: Callable[[], tuple[SupabaseAuth, TripStore]] = configured_services,
     *,
     jobs: LocalJobStore | None = None,
+    grant_source: Callable[[UUID, UUID], tuple[PaidGrant, ...]] | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["trips"])
     bearer = HTTPBearer(auto_error=False)
@@ -139,15 +148,36 @@ def create_trips_router(
         def saved_trip(trip_id: UUID, session: Session) -> StoredTrip:
             return read(trip_id, session)
 
+        def entitlement(owner_id: UUID, trip_id: UUID) -> PlanEntitlement:
+            # No provider means free access. Never trust user metadata or request flags.
+            try:
+                grants = grant_source(owner_id, trip_id) if grant_source is not None else ()
+                return resolve_entitlement(owner_id, trip_id, grants, now=datetime.now(UTC))
+            except Exception as exc:
+                raise HTTPException(503, "Plan entitlement unavailable") from exc
+
+        @router.get("/trips/{trip_id}/optimization-entitlement")
+        def optimization_entitlement(trip_id: UUID, session: Session) -> PlanEntitlement:
+            saved_trip(trip_id, session)
+            return entitlement(session[0].id, trip_id)
+
         @router.post("/trips/{trip_id}/optimization-jobs", response_model=JobView, status_code=202)
         def submit_job(trip_id: UUID, request: JobRequest, session: Session) -> JobView:
             trip = saved_trip(trip_id, session)
             if trip.revision != request.revision:
                 raise HTTPException(409, "Trip revision changed")
-            if request.requested_plans != 1:
-                raise HTTPException(403, "Only a single plan is available")
+            access = entitlement(session[0].id, trip_id)
             try:
-                return queue.submit(session[0].id, trip_id, trip.draft, request)
+                authorize_plan_count(request.requested_plans, access)
+                return queue.submit(
+                    session[0].id,
+                    trip_id,
+                    trip.draft,
+                    request,
+                    authorized_max_plans=access.max_plans,
+                )
+            except PlanAccessDenied as exc:
+                raise HTTPException(403, "Requested plan count is not authorized") from exc
             except JobConflict as exc:
                 raise HTTPException(409, str(exc)) from exc
             except ValueError as exc:
