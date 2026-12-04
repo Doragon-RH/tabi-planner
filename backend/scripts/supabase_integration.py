@@ -129,9 +129,11 @@ def main() -> None:
 
             exercise_queue(env["DB_URL"], h1, h2, one["id"])
             if len(sys.argv) == 3:
+                from scripts.queue_paid_integration import exercise_paid_comparison
                 from scripts.queue_solver_integration import exercise_solver
 
                 exercise_solver(env["DB_URL"], h1, one["id"])
+                exercise_paid_comparison(env["DB_URL"], h2, h1, two["id"], one["id"])
 
             logout = http.post("/auth/v1/logout?scope=local", headers={"apikey": publishable, **h1})
             check(logout, (200, 204), "logout")
