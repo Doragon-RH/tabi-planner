@@ -96,9 +96,15 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     { candidate_id: candidates[3].id, day: date, arrival: "16:00", departure: "16:30" },
     completed.result.plans[0].visits[2],
   ], excluded: [], travel_legs: null };
+  const transitPlan = { ...completed.result.plans[0], travel_legs: completed.result.plans[0].travel_legs.map((leg, i) => ({ ...leg,
+    transit_details: i === 0 ? { transfers: 1, segments: [
+      { mode: "BUS", origin: "検証停留所A", destination: "検証停留所B", depart_at: date + "T09:01:00+09:00", arrive_at: date + "T09:02:00+09:00", route_name: "検証バス路線", headsign: "検証駅", stay_on_board: false },
+      { mode: "RAIL", origin: "検証停留所B", destination: "検証駅", depart_at: date + "T09:03:00+09:00", arrive_at: leg.arrive_at, route_name: "検証鉄道路線", headsign: null, stay_on_board: false },
+    ] } : null,
+  })) };
   const finished = paid ? { ...completed, requested_plans: requested, result: {
     ...completed.result, plans: [...completed.result.plans, secondPlan], alternative_search: "incomplete",
-  } } : { ...completed, requested_plans: 1 };
+  } } : transit ? { ...completed, requested_plans: 1, result: { ...completed.result, plans: [transitPlan] } } : { ...completed, requested_plans: 1 };
   let submitted = false;
   let polls = 0;
   await page.route("**/api/v1/trips**", async (route) => {
@@ -195,7 +201,13 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
     await expect(section.getByText("移動合計 約20分", { exact: true })).toBeVisible();
     await expect(section.getByText(/移動距離不明/)).toBeVisible();
-    if (transit) await expect(section.getByText(/公共交通・徒歩の時刻表による見積もり/)).toBeVisible();
+    if (transit) {
+      await expect(section.getByText(/公共交通・徒歩の時刻表による見積もり/)).toBeVisible();
+      await expect(section.getByText("乗換 1回", { exact: true })).toBeVisible();
+      await expect(section.getByText("鉄道 · 検証鉄道路線", { exact: true })).toBeVisible();
+      await expect(section.getByText("09:03 検証停留所B → 09:05 検証駅", { exact: true })).toBeVisible();
+      await expect(section.getByText("路線・停留所の詳細は未取得")).toHaveCount(3);
+    }
   }
   if (paid) {
     await expect(section.getByText("取得したプラン：2 / 3案")).toBeVisible();

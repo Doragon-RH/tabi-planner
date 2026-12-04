@@ -7,9 +7,14 @@ from uuid import uuid4
 import pytest
 from test_draft_time_cell import DAY, fixture
 
+from app.services.optimization.contracts import SolveResult, validate_result
 from app.services.optimization.draft_time_cell import DraftTimeCellSolver, prepare_choices
 from app.services.optimization.local_jobs import ActivityEvidence, JobRequest, LocalJobStore
-from app.services.optimization.local_worker import configured_worker_provider, solve_claim
+from app.services.optimization.local_worker import (
+    configured_worker_provider,
+    encode_result,
+    solve_claim,
+)
 from app.services.optimization.route_verification import verify_plan_timing
 from app.services.routing.contracts import RoutingUnavailable
 from app.services.routing.osrm import OsrmProvider
@@ -61,7 +66,30 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(tmp_pat
                             "node": {
                                 "start": (departure + timedelta(minutes=5)).isoformat(),
                                 "end": (departure + timedelta(minutes=10)).isoformat(),
-                                "legs": [{"distance": 1200}],
+                                "numberOfTransfers": 0,
+                                "legs": [
+                                    {
+                                        "distance": 1200,
+                                        "mode": "BUS",
+                                        "from": {"name": "Fixture stop A"},
+                                        "to": {"name": "Fixture stop B"},
+                                        "start": {
+                                            "scheduledTime": (
+                                                departure + timedelta(minutes=5)
+                                            ).isoformat(),
+                                            "estimated": None,
+                                        },
+                                        "end": {
+                                            "scheduledTime": (
+                                                departure + timedelta(minutes=10)
+                                            ).isoformat(),
+                                            "estimated": None,
+                                        },
+                                        "route": {"shortName": "1", "longName": "Fixture route"},
+                                        "headsign": "Fixture terminal",
+                                        "interlineWithPreviousLeg": False,
+                                    }
+                                ],
                             }
                         }
                     ],
@@ -100,6 +128,14 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(tmp_pat
     assert sum(leg.duration_seconds for leg in plan.travel_legs) == 2400
     assert all(leg.distance_meters == 1200 for leg in plan.travel_legs)
     assert calls[-4:] == [leg.depart_at for leg in plan.travel_legs]
+    assert all(leg.transit_details is not None for leg in plan.travel_legs)
+    details = plan.travel_legs[0].transit_details
+    assert details is not None
+    assert details.transfers == 0
+    assert details.segments[0].route_name == "Fixture route"
+    assert details.segments[0].depart_at == plan.travel_legs[0].depart_at + timedelta(minutes=5)
+    assert SolveResult.model_validate_json(encode_result(result)) == result
+    validate_result(draft, result)
     store.finish(claim, result)
     assert store.get(owner, trip, job.id).result == result
     with pytest.raises(TimeoutError, match="verification deadline"):

@@ -11,7 +11,12 @@ from typing import Literal
 from app.domain.planning import Location, TripDraft
 from app.services.optimization.contracts import Plan, SolveResult, validate_result
 from app.services.planning import validate_draft
-from app.services.routing.contracts import Coordinate, RoutingProvider, RoutingUnavailable
+from app.services.routing.contracts import (
+    Coordinate,
+    RoutingProvider,
+    RoutingUnavailable,
+    TransitDetails,
+)
 
 JST = timezone(timedelta(hours=9))
 CheckStatus = Literal["timing_verified", "violated", "unverified"]
@@ -33,6 +38,7 @@ class VerifiedLeg:
     arrive_at: datetime
     duration_seconds: float
     distance_meters: float | None
+    transit_details: TransitDetails | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +127,7 @@ def verify_plan_timing(
                 arrival,
                 cost.duration_seconds,
                 cost.distance_meters,
+                cost.transit_details,
             )
         )
         if arrival > deadline:

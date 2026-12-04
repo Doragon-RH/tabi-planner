@@ -47,10 +47,30 @@ def solve_claim(claim: Claim, *, provider: RoutingProvider | None = None) -> Sol
         return SolveResult(status="failed", detail="Development worker failed")
 
 
+MAX_RESULT_BYTES = 1_000_000
+
+
+def encode_result(result: SolveResult) -> bytes:
+    payload = result.model_dump_json().encode("utf-8")
+    if len(payload) <= MAX_RESULT_BYTES:
+        return payload
+    # Optional segment evidence must not overflow the bounded IPC response.
+    # Preserve the checked aggregate times and distances, not a partial segment chain.
+    reduced = result.model_copy(deep=True)
+    for plan in reduced.plans:
+        for leg in plan.travel_legs or []:
+            leg.transit_details = None
+    payload = reduced.model_dump_json().encode("utf-8")
+    if len(payload) <= MAX_RESULT_BYTES:
+        return payload
+    return SolveResult(status="failed", detail="Result size limit exceeded").model_dump_json().encode(
+        "utf-8"
+    )
+
+
 def calculate(claim: Claim, sender: Connection) -> None:
     with sender:
-        result = solve_claim(claim)
-        sender.send_bytes(result.model_dump_json().encode("utf-8"))
+        sender.send_bytes(encode_result(solve_claim(claim)))
 
 
 def process_one(store: LocalJobStore) -> bool:
@@ -65,7 +85,7 @@ def process_one(store: LocalJobStore) -> bool:
         child.start()
         sender.close()
         if receiver.poll(45):
-            result = SolveResult.model_validate_json(receiver.recv_bytes(1_000_000))
+            result = SolveResult.model_validate_json(receiver.recv_bytes(MAX_RESULT_BYTES))
         else:
             result = SolveResult(status="no_solution_found", detail="Hard worker timeout")
     except (EOFError, OSError, ValueError):

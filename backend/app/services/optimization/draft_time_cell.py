@@ -326,6 +326,7 @@ class DraftTimeCellSolver:
                     arrive_at=leg.arrive_at,
                     duration_seconds=leg.duration_seconds,
                     distance_meters=leg.distance_meters,
+                    transit_details=leg.transit_details,
                 )
                 for leg in verification.legs
             ]

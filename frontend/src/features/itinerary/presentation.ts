@@ -3,9 +3,16 @@ import type { Candidate, Location, TravelDay } from "../planning/types";
 export type PlannedVisit = { candidate_id: string; day: string; arrival: string; departure: string };
 export type ExcludedCandidate = { candidate_id: string; reason: string | null };
 export type PlannedLodging = { day: string; location: Location; mode: "booked" | "suggested"; source?: string | null };
+export type TransitSegment = {
+  mode: string; origin: string | null; destination: string | null;
+  depart_at: string; arrive_at: string; route_name: string | null;
+  headsign: string | null; stay_on_board: boolean | null;
+};
+export type TransitDetails = { segments: TransitSegment[]; transfers: number | null };
 export type TravelLeg = {
   day: string; origin: string; destination: string; depart_at: string; arrive_at: string;
   duration_seconds: number; distance_meters: number | null;
+  transit_details?: TransitDetails | null;
 };
 export type Plan = { visits: PlannedVisit[]; excluded: ExcludedCandidate[]; lodging?: PlannedLodging[]; travel_legs?: TravelLeg[] | null };
 export type SolveResult = {
@@ -37,6 +44,30 @@ function localLegTime(timestamp: string, day: string): number {
   return seconds(timestamp.slice(11, -6));
 }
 
+function optionalTransitText(value: unknown): boolean {
+  return value === null || (typeof value === "string" && !!value.trim() && Array.from(value).length <= 120);
+}
+
+function checkTransitDetails(details: TransitDetails, day: string, depart: number, arrive: number) {
+  if (!Array.isArray(details.segments) || details.segments.length < 1 || details.segments.length > 12 ||
+      (details.transfers !== null && (!Number.isInteger(details.transfers) ||
+        details.transfers < 0 || details.transfers >= details.segments.length))) {
+    throw new Error("Invalid transit details");
+  }
+  let previous = depart;
+  for (const segment of details.segments) {
+    if (!segment || typeof segment.mode !== "string" || !/^[A-Z_]{1,32}$/.test(segment.mode) ||
+        ![segment.origin, segment.destination, segment.route_name, segment.headsign].every(optionalTransitText) ||
+        (segment.stay_on_board !== null && typeof segment.stay_on_board !== "boolean")) {
+      throw new Error("Invalid transit segment");
+    }
+    const start = localLegTime(segment.depart_at, day), end = localLegTime(segment.arrive_at, day);
+    if (start < previous || end < start || end > arrive) throw new Error("Transit segment timing is inconsistent");
+    previous = end;
+  }
+  if (previous !== arrive) throw new Error("Incomplete transit details");
+}
+
 function checkTravelLeg(leg: TravelLeg, day: string) {
   if (leg.day !== day || typeof leg.origin !== "string" || !leg.origin.trim() ||
       typeof leg.destination !== "string" || !leg.destination.trim() ||
@@ -48,6 +79,7 @@ function checkTravelLeg(leg: TravelLeg, day: string) {
   if (arrive < depart || Math.abs(arrive - depart - leg.duration_seconds) > 0.000002) {
     throw new Error("Inconsistent travel duration");
   }
+  if (leg.transit_details != null) checkTransitDetails(leg.transit_details, day, depart, arrive);
   return { depart, arrive };
 }
 
