@@ -127,8 +127,8 @@ def audit_service_dates(
                     calendars[sid] = (start, end, tuple(v == "1" for v in flags))
                     span.extend((start, end))
             if "calendar_dates.txt" in files:
-                fields = ("service_id", "date", "exception_type")
-                for row in rows(archive, "calendar_dates.txt", fields, max_rows):
+                exception_fields = ("service_id", "date", "exception_type")
+                for row in rows(archive, "calendar_dates.txt", exception_fields, max_rows):
                     day = service_date(row["date"])
                     key = (row["service_id"], day)
                     flag = row["exception_type"]
@@ -170,10 +170,10 @@ def audit_service_dates(
                     if start <= day <= end and flags[day.weekday()]
                 }
                 for sid in services:
-                    flag = exceptions.get((sid, day))
-                    if flag == "1":
+                    override = exceptions.get((sid, day))
+                    if override == "1":
                         active.add(sid)
-                    elif flag == "2":
+                    elif override == "2":
                         active.discard(sid)
                 count = sum(service_trips[sid] for sid in active)
                 active_routes: set[str] = set()
