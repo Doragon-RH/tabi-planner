@@ -30,6 +30,17 @@ const completed = {
       departure: ["11:30", "14:30", "18:30"][i],
     })),
     excluded: [{ candidate_id: candidates[3].id, reason: null }],
+    travel_legs: [
+      { origin: depot.name, destination: names[0], depart: "09:00:00", arrive: "09:05:00" },
+      { origin: names[0], destination: names[1], depart: "11:30:00", arrive: "11:35:00" },
+      { origin: names[1], destination: names[2], depart: "14:30:00", arrive: "14:35:00" },
+      { origin: names[2], destination: depot.name, depart: "18:30:00", arrive: "18:35:00" },
+    ].map((leg, i) => ({
+      day: date, origin: leg.origin, destination: leg.destination,
+      depart_at: date + "T" + leg.depart + "+09:00",
+      arrive_at: date + "T" + leg.arrive + "+09:00",
+      duration_seconds: 300, distance_meters: i === 3 ? null : 2500,
+    })),
   }], detail: null },
 };
 const cors = {
@@ -164,7 +175,11 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
   if (multi) await expect(section.getByText(/計算モデルの範囲では実行可能な旅程がない/)).toBeVisible();
   else await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
-  if (!multi) await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
+  if (!multi) {
+    await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
+    await expect(section.getByText("移動合計 約20分", { exact: true })).toBeVisible();
+    await expect(section.getByText(/移動距離不明/)).toBeVisible();
+  }
   await page.getByLabel("候補地", { exact: true }).first().fill("変更後の候補");
   await expect(page.getByText("旅行条件が変更されたため、以前の計算結果は表示しません。再保存してください。")).toBeVisible();
   await expect(section).toHaveCount(0);

@@ -1,4 +1,4 @@
-from datetime import date, time
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -7,6 +7,7 @@ from app.domain.planning import Location, TravelDay, TripDraft, VisitCandidate
 from app.services.optimization.contracts import (
     ExcludedCandidate,
     Plan,
+    PlannedTravelLeg,
     PlannedVisit,
     SolveResult,
     validate_result,
@@ -77,3 +78,52 @@ def test_duplicate_plans_rejected() -> None:
     draft, plan = fixture()
     with pytest.raises(ValueError, match="duplicate plan"):
         validate_result(draft, SolveResult(status="feasible", plans=[plan, plan]))
+
+
+def test_travel_evidence_matches_itinerary_and_preserves_unknown_distance() -> None:
+    draft, plan = fixture()
+    jst = timezone(timedelta(hours=9))
+    name = draft.candidates[0].location.name
+    plan.travel_legs = [
+        PlannedTravelLeg(
+            day=DAY,
+            origin=name,
+            destination=name,
+            depart_at=datetime.combine(DAY, time(9), tzinfo=jst),
+            arrive_at=datetime.combine(DAY, time(9, 20), tzinfo=jst),
+            duration_seconds=1200,
+            distance_meters=1000,
+        ),
+        PlannedTravelLeg(
+            day=DAY,
+            origin=name,
+            destination=name,
+            depart_at=datetime.combine(DAY, time(11), tzinfo=jst),
+            arrive_at=datetime.combine(DAY, time(11, 5), tzinfo=jst),
+            duration_seconds=300,
+        ),
+    ]
+    result = SolveResult(status="feasible", plans=[plan])
+    validate_result(draft, result)
+    restored = SolveResult.model_validate_json(result.model_dump_json())
+    validate_result(draft, restored)
+    assert restored == result
+    assert plan.travel_legs[1].distance_meters is None
+    for key, value in [
+        ("origin", "unknown"),
+        ("arrive_at", datetime.combine(DAY, time(10, 1), tzinfo=jst)),
+        ("duration_seconds", 100),
+        ("depart_at", datetime.combine(DAY, time(9))),
+        ("distance_meters", -1),
+    ]:
+        invalid = plan.model_copy(deep=True)
+        assert invalid.travel_legs is not None
+        setattr(invalid.travel_legs[0], key, value)
+        with pytest.raises(ValueError, match="Travel leg"):
+            validate_result(draft, SolveResult(status="feasible", plans=[invalid]))
+    incomplete = plan.model_copy(update={"travel_legs": plan.travel_legs[:1]})
+    with pytest.raises(ValueError, match="Incomplete travel"):
+        validate_result(draft, SolveResult(status="feasible", plans=[incomplete]))
+    draft.days[0].max_travel_minutes = 24
+    with pytest.raises(ValueError, match="Daily travel limit"):
+        validate_result(draft, result)

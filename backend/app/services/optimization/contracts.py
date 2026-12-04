@@ -1,12 +1,13 @@
-"""Provisional solver result boundary; no objective function or solver is selected."""
+"""Solver result boundary, including optional route-provider travel evidence."""
 
-from datetime import date, time
+from datetime import date, datetime, time, timedelta, timezone
+from math import isclose, isfinite
 from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
 
-from app.domain.planning import DomainModel, Location, TripDraft
+from app.domain.planning import MAX_CANDIDATES, MAX_TRIP_DAYS, DomainModel, Location, TripDraft
 from app.services.planning import validate_draft
 
 SolveStatus = Literal["feasible", "infeasible", "no_solution_found", "failed"]
@@ -31,10 +32,23 @@ class PlannedLodging(DomainModel):
     source: str | None = Field(default=None, max_length=500)
 
 
+class PlannedTravelLeg(DomainModel):
+    day: date
+    origin: str = Field(min_length=1, max_length=200)
+    destination: str = Field(min_length=1, max_length=200)
+    depart_at: datetime
+    arrive_at: datetime
+    duration_seconds: float = Field(ge=0, allow_inf_nan=False)
+    distance_meters: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
 class Plan(DomainModel):
     visits: list[PlannedVisit]
     excluded: list[ExcludedCandidate]
     lodging: list[PlannedLodging] = Field(default_factory=list)
+    travel_legs: list[PlannedTravelLeg] | None = Field(
+        default=None, max_length=MAX_CANDIDATES + MAX_TRIP_DAYS
+    )
 
 
 class SolveResult(DomainModel):
@@ -96,7 +110,80 @@ def validate_result(draft: TripDraft, result: SolveResult) -> None:
                 raise ValueError("overlapping or out-of-order visits")
             last_departure[visit.day] = visit.departure
             signature.append((visit.day, visit.candidate_id, visit.arrival, visit.departure))
+        if plan.travel_legs is not None:
+            validate_travel_legs(draft, plan)
         ordered = tuple(sorted(signature))
         if ordered in signatures:
             raise ValueError("duplicate plan")
         signatures.add(ordered)
+
+
+def validate_travel_legs(draft: TripDraft, plan: Plan) -> None:
+    """Check the shape and timing of recorded legs, not the provider's real-world accuracy."""
+    legs = plan.travel_legs
+    if legs is None:
+        return
+    if len(legs) != len(plan.visits) + len(draft.days):
+        raise ValueError("Incomplete travel leg evidence")
+    jst = timezone(timedelta(hours=9))
+    offset = timedelta(hours=9)
+    selected = {stay.day: stay.location for stay in plan.lodging}
+    candidates = {candidate.id: candidate.location for candidate in draft.candidates}
+    dwell = {item.id: item.dwell_minutes for item in validate_draft(draft).effective_candidates}
+    origin = draft.start_location
+    index = 0
+    for day in draft.days:
+        if day.activity_start is None or day.activity_end is None:
+            raise ValueError("Missing daily activity time")
+        if day.overnight is None:
+            destination = draft.end_location
+        elif day.overnight.mode == "booked":
+            destination = day.overnight.location
+        else:
+            destination = selected.get(day.date)
+        if origin is None or destination is None:
+            raise ValueError("Unresolved travel leg endpoints")
+        current = origin
+        departure = datetime.combine(day.date, day.activity_start, tzinfo=jst)
+        total = 0.0
+        visits = [visit for visit in plan.visits if visit.day == day.date]
+        for visit in [*visits, None]:
+            target = candidates[visit.candidate_id] if visit is not None else destination
+            latest = datetime.combine(
+                day.date, visit.arrival if visit is not None else day.activity_end, tzinfo=jst
+            )
+            leg = legs[index]
+            index += 1
+            if (
+                leg.day != day.date
+                or leg.origin != current.name
+                or leg.destination != target.name
+                or leg.depart_at.utcoffset() != offset
+                or leg.arrive_at.utcoffset() != offset
+                or leg.depart_at != departure
+                or leg.arrive_at < departure
+                or leg.arrive_at > latest
+                or not isfinite(leg.duration_seconds)
+                or leg.duration_seconds < 0
+                or not isclose(
+                    (leg.arrive_at - leg.depart_at).total_seconds(),
+                    leg.duration_seconds,
+                    rel_tol=0,
+                    abs_tol=0.000001,
+                )
+                or (
+                    leg.distance_meters is not None
+                    and (not isfinite(leg.distance_meters) or leg.distance_meters < 0)
+                )
+            ):
+                raise ValueError("Travel leg does not match the itinerary")
+            total += leg.duration_seconds
+            if visit is not None:
+                arrival = datetime.combine(day.date, visit.arrival, tzinfo=jst)
+                departure = datetime.combine(day.date, visit.departure, tzinfo=jst)
+                if (departure - arrival).total_seconds() < dwell[visit.candidate_id] * 60:
+                    raise ValueError("Insufficient dwell time in travel evidence")
+                current = target
+        if day.max_travel_minutes is not None and total > day.max_travel_minutes * 60:
+            raise ValueError("Daily travel limit exceeded")
+        origin = destination
