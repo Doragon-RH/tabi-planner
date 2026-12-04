@@ -67,3 +67,54 @@ jobs:
         run: |
           docker rm -f tabi-osrm-pbf-ci || true
           rm -rf "$RUNNER_TEMP/regional-pbf" "$RUNNER_TEMP/kanto.osm.pbf"
+
+  megurin-schedule-audit:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'regional-pbf-verification' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      FEED_URL: https://api-public.odpt.org/api/v4/files/odpt/TokyoTaitoCity/megurinCCBY40.zip?date=current
+      CATALOG_URL: https://ckan.odpt.org/ja/dataset/tokyo_taito_city_megurin_ccby40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install locked backend
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.13.12
+          uv sync --locked
+      - name: Fetch one public feed
+        run: |
+          curl --fail --silent --show-error --location --max-redirs 2 \
+            --proto '=https' --proto-redir '=https' --connect-timeout 10 \
+            --max-time 60 --max-filesize 20000000 \
+            --output "$RUNNER_TEMP/megurin.zip" "$FEED_URL"
+      - name: Verify real stops, trips and seven service dates
+        working-directory: backend
+        run: |
+          today=$(TZ=Asia/Tokyo date +%F)
+          digest=$(sha256sum "$RUNNER_TEMP/megurin.zip" | cut -d ' ' -f 1)
+          dates=()
+          for offset in 0 1 2 3 4 5 6; do
+            dates+=(--date "$(TZ=Asia/Tokyo date -d "$today + $offset days" +%F)")
+          done
+          printf 'Download URL: %s\n' "$FEED_URL"
+          uv run --locked python -m app.services.routing.gtfs_service "$RUNNER_TEMP/megurin.zip" \
+            "${dates[@]}" --region '東京都台東区' --source-url "$CATALOG_URL" \
+            --license-evidence "$CATALOG_URL (CC BY 4.0; 台東区コミュニティバス)" \
+            --retrieved-on "$today" --dataset-version "sha256:$digest" \
+            > "$RUNNER_TEMP/megurin-report.json"
+      - name: Report aggregate audit evidence
+        if: always()
+        run: |
+          test -s "$RUNNER_TEMP/megurin-report.json"
+          cat "$RUNNER_TEMP/megurin-report.json"
+          python -c 'import json,sys; a=json.load(open(sys.argv[1]))["service_audit"]; assert not a["issues"] and any(x["status"]=="scheduled_trips_present" for x in a["days"]), "No verified active trip day in audit window"' "$RUNNER_TEMP/megurin-report.json"
+      - name: Cleanup
+        if: always()
+        run: rm -f "$RUNNER_TEMP/megurin.zip" "$RUNNER_TEMP/megurin-report.json"

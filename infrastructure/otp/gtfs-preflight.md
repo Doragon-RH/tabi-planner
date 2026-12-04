@@ -31,3 +31,10 @@ uv run --locked python -m app.services.routing.gtfs_service /path/to/feed.zip \
 運行日監査と同時に agency_timezone がローカルのIANAタイムゾーンDBで認識されるか、停留所ID・親駅・緯度経度、便と乗降可能な停留所への参照、各便の2件以上の停車記録、停車順序の一意性、到着から出発および次停留所までの時刻の非減少を検証する。CSVの並び順は要求しない。最初と最後の停留所には時刻の組が必要で、中間のtimepoint=0の両時刻省略は許容し補間しない。24:00:00以降は運行日の延長として扱い、0時に巻き戻さない。実際の暦日別の発車数への変換はしない。
 
 JSONの stop_audit には乗降可能停留所数、停車レコード数、停車時刻付き便数（中間の未入力を含む）、24時以降の出発を持つレコード数、未入力の中間停車数、frequencies.txtの有無を記録。不正・未対応の固定停留所データ・上限超過は全指定日をunknownとし、便なしと混同しない。1表50万行、時刻の時は3桁まで、停車順序は10桁までの開発用範囲に限定する。Flex、frequency展開、乗換規則、完全なGTFS準拠検証、実OTPサーバー・実地域の運行日は後続。参考: https://gtfs.org/documentation/schedule/reference/
+
+
+## 台東区コミュニティバスの実データ監査
+
+地域検証用に「めぐりん」を選ぶ。公式データカタログのCC BY 4.0表示を根拠とし、現行版を無認証公開URLから一度だけ取得する。鍵付きAPIへの切替や登録は行わない。公式カタログ: https://ckan.odpt.org/ja/dataset/tokyo_taito_city_megurin_ccby40 、取得先: https://api-public.odpt.org/api/v4/files/odpt/TokyoTaitoCity/megurinCCBY40.zip?date=current 。クレジットは台東区 / Taito City Office、データ名、CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) と加工内容を記載し、公開時は配布元の最新条件も確認する。
+
+Regional PBF Verificationに独立のGTFS監査jobを追加し、明示実行時だけ取得する。JSTの取得日から7日間、固定停留所・運行便・日付を監査する。元ZIPは20MB上限、取得後消去し、SHA-256を取得版の識別子とする。全件unknownや期間外だけでは成功としない。実際の乗車・運行、他事業者の網羅性、乗換、実地域のOTPグラフ構築、商用サービス全体の利用条件の確認は別途。上野の小範囲の道路グラフは台東区全域のバス経路を網羅しない。取得失敗の場合は未検証とする。
