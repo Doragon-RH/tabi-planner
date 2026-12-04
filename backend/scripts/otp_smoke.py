@@ -80,7 +80,10 @@ def prepare(directory: Path) -> None:
             '<tag k="highway" v="residential"/>'
             '<tag k="name" v="Synthetic street"/></way>'
         )
-    xml = '<?xml version="1.0" encoding="UTF-8"?>\n<osm version="0.6" generator="tabi-planner-test">\n'
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<osm version="0.6" generator="tabi-planner-test">\n'
+    )
     (directory / "synthetic.osm").write_text(
         xml + "\n".join([*nodes, *ways]) + "\n</osm>\n", encoding="utf-8"
     )
