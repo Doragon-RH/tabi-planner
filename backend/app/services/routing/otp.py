@@ -79,15 +79,19 @@ def journey_cost(node: dict[str, Any], departure: datetime) -> TravelCost:
     legs = node.get("legs")
     distance: float | None = None
     if isinstance(legs, list) and legs:
-        values = [leg.get("distance") if isinstance(leg, dict) else None for leg in legs]
-        if all(
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and isfinite(value)
-            and value >= 0
-            for value in values
-        ):
-            distance = sum(float(value) for value in values)
+        distances: list[float] = []
+        for leg in legs:
+            value = leg.get("distance") if isinstance(leg, dict) else None
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not isfinite(value)
+                or value < 0
+            ):
+                break
+            distances.append(float(value))
+        else:
+            distance = sum(distances, 0.0)
     return TravelCost(duration, distance)
 
 
