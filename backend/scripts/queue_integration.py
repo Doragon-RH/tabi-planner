@@ -69,9 +69,9 @@ def disposable_queue(url: str) -> Iterator[PostgresJobStore]:
             **settings, user="postgres", password=unquote(parsed.password), autocommit=True
         ) as admin:
             admin.execute(
-                sql.SQL("create role {} login noinherit nosuperuser nobypassrls password {}").format(
-                    sql.Identifier(login), sql.Literal(password)
-                )
+                sql.SQL(
+                    "create role {} login noinherit nosuperuser nobypassrls password {}"
+                ).format(sql.Identifier(login), sql.Literal(password))
             )
             try:
                 admin.execute(
@@ -106,7 +106,9 @@ def disposable_queue(url: str) -> Iterator[PostgresJobStore]:
 def fixture() -> tuple[TripDraft, JobRequest]:
     day = date(2027, 4, 1)
     depot = Location(name="depot", latitude=35, longitude=135)
-    lunch = VisitCandidate(id=uuid4(), location=Location(name="lunch", latitude=35.01, longitude=135))
+    lunch = VisitCandidate(
+        id=uuid4(), location=Location(name="lunch", latitude=35.01, longitude=135)
+    )
     dinner = VisitCandidate(
         id=uuid4(), location=Location(name="dinner", latitude=35.02, longitude=135)
     )
