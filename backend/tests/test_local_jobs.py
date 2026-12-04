@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.trips import create_trips_router
-from app.domain.planning import Location, TravelDay, TripDraft, VisitCandidate
+from app.domain.planning import Location, Transport, TravelDay, TripDraft, VisitCandidate
 from app.services.auth.supabase import InvalidCredentials, SupabaseAuth
 from app.services.billing.entitlements import PaidGrant
 from app.services.optimization.contracts import SolveResult
@@ -217,16 +217,20 @@ def test_authenticated_job_api(tmp_path: Path, grant_mode: str) -> None:
         assert api.get(path, headers=token).json() is None
 
 
+@pytest.mark.parametrize("transport", ["car", "public_transport"])
 def test_worker_process_failure_is_persisted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: Transport
 ) -> None:
     monkeypatch.setenv("OSRM_BASE_URL", "")
+    monkeypatch.setenv("OTP_BASE_URL", "")
     store = LocalJobStore(tmp_path / "jobs.sqlite")
     draft, request = fixture()
+    draft.transport = transport
     owner, trip = uuid4(), uuid4()
     job = store.submit(owner, trip, draft, request)
     assert process_one(store)
     result = store.get(owner, trip, job.id)
     assert result.state == "failed"
     assert result.result is not None and result.result.status == "failed"
+    assert result.result.detail == "Selected routing engine unavailable"
     assert not process_one(store)

@@ -51,9 +51,10 @@ const cors = {
 
 test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
 
-for (const scenario of ["single", "paid", "fixed", "undecided", "catalog"]) {
+for (const scenario of ["single", "transit", "paid", "fixed", "undecided", "catalog"]) {
 const paid = scenario === "paid";
-const multi = scenario !== "single" && !paid;
+const transit = scenario === "transit";
+const multi = scenario !== "single" && !paid && !transit;
 const catalog = scenario === "catalog";
 const undecided = scenario === "undecided" || catalog;
 test(`saved ${scenario} trip can generate and recover a plan without showing stale results`, async ({ page }) => {
@@ -61,7 +62,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   const saved = multi ? { ...trip, draft: { ...draft, date_end: next, days: [
     { ...draft.days[0], overnight: undecided ? { mode: "undecided", location: null } : { mode: "booked", location: depot } },
     { ...draft.days[0], date: next },
-  ] } } : trip;
+  ] } } : transit ? { ...trip, draft: { ...draft, transport: "public_transport" } } : trip;
   // Browser/API contract test only; no real Auth service, database, route engine or solver.
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const expiry = Math.floor(Date.now() / 1000) + 3600;
@@ -144,6 +145,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   };
   await openSaved();
   const section = page.getByRole("region", { name: "旅程の計算" });
+  if (transit) await expect(section.getByText(/公共交通（時刻表・開発検証用）/)).toBeVisible();
   if (undecided) {
     const options = section.getByRole("region", { name: "未予約の宿泊候補" });
     if (catalog) {
@@ -193,6 +195,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
     await expect(section.getByText("移動合計 約20分", { exact: true })).toBeVisible();
     await expect(section.getByText(/移動距離不明/)).toBeVisible();
+    if (transit) await expect(section.getByText(/公共交通・徒歩の時刻表による見積もり/)).toBeVisible();
   }
   if (paid) {
     await expect(section.getByText("取得したプラン：2 / 3案")).toBeVisible();

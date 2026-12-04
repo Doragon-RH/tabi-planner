@@ -5,6 +5,7 @@ This is not the solver. It rejects unsupported schedules and preserves uncertain
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from time import monotonic
 from typing import Literal
 
 from app.domain.planning import Location, TripDraft
@@ -57,6 +58,7 @@ def verify_plan_timing(
     provider: RoutingProvider,
     *,
     selected_lodging: dict[date, Location] | None = None,
+    calculation_deadline: float | None = None,
 ) -> PlanVerification:
     """Verify travel and minimum dwell time, not opening hours or overall feasibility.
 
@@ -82,6 +84,10 @@ def verify_plan_timing(
         issues.append(VerificationIssue(day, code, detail))
         violation = violation or hard
 
+    def check_budget() -> None:
+        if calculation_deadline is not None and monotonic() >= calculation_deadline:
+            raise TimeoutError("Route verification deadline exceeded")
+
     def check_leg(
         day: date,
         current: Location | None,
@@ -91,11 +97,13 @@ def verify_plan_timing(
     ) -> float:
         if current is None or target is None:
             return 0.0
+        check_budget()
         try:
             cost = provider.route(coordinate(current), coordinate(target), departed)
         except (RoutingUnavailable, ValueError):
             issue(day, "route_unverified", f"{current.name} to {target.name}")
             return 0.0
+        check_budget()
         if cost is None:
             issue(day, "no_route", f"{current.name} to {target.name}", hard=True)
             return 0.0

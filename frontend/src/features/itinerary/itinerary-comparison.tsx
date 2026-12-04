@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { priorityLabels, type Candidate, type TravelDay } from "../planning/types";
+import { priorityLabels, type Candidate, type TravelDay, type Transport } from "../planning/types";
 import { isCurrentResult, presentPlan, resultMessages, travelMinutes, type SolveResult, type TravelLeg, type TripVersion } from "./presentation";
 
 function TravelLegLine({ leg }: { leg: TravelLeg }) {
@@ -12,10 +12,11 @@ function TravelLegLine({ leg }: { leg: TravelLeg }) {
   </div>;
 }
 
-export function ItineraryComparison({ result, candidates, travelDays, calculated, current, onReplan }: {
+export function ItineraryComparison({ result, candidates, travelDays, transport, calculated, current, onReplan }: {
   result: SolveResult;
   candidates: Candidate[];
   travelDays?: TravelDay[];
+  transport?: Transport | null;
   calculated: TripVersion;
   current: TripVersion;
   onReplan?: () => void;
@@ -45,6 +46,7 @@ export function ItineraryComparison({ result, candidates, travelDays, calculated
     <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5">
       <div>
         <h2 className="text-xl font-bold">旅行プラン</h2>
+        {transport === "public_transport" && <p className="mt-2 text-sm">公共交通・徒歩の時刻表による見積もり（待ち時間込み）。実際の乗換・運行状況は別途確認してください。</p>}
         {result.alternative_search === "exhausted" && <p className="mt-2 text-sm">今回の計算モデルでは、これ以上異なる旅程は見つからないことが確認されました。</p>}
         {result.alternative_search === "incomplete" && <p className="mt-2 text-sm">追加案の探索または経路確認が完了しませんでした。確認できた案のみ表示します。</p>}
         <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動時間は計算時の経路データによる見積もりであり、当日の交通状況を保証しません。営業時間・宿泊地の空室・料金・チェックイン時間は別途確認してください。</p>

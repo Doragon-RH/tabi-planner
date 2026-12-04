@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import date, time
 from math import isfinite
 from time import monotonic
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from app.domain.planning import Location, TripDraft
@@ -20,6 +20,7 @@ from app.services.optimization.contracts import (
     validate_result,
 )
 from app.services.optimization.route_verification import coordinate, verify_plan_timing
+from app.services.optimization.scheduled_travel import ScheduledTravelLookup
 from app.services.optimization.stay_meal import (
     LodgingEvidence,
     checked_lodging_evidence,
@@ -52,6 +53,7 @@ class ActivityWindow:
     source: str
 
 
+@runtime_checkable
 class StaticMatrixProvider(RoutingProvider, Protocol):
     def matrix(self, points: Sequence[Coordinate]) -> tuple[tuple[TravelCost | None, ...], ...]: ...
 
@@ -73,7 +75,7 @@ def local_clock(value: int) -> time:
 def prepare_choices(
     draft: TripDraft,
     windows: tuple[ActivityWindow, ...],
-    provider: StaticMatrixProvider,
+    provider: RoutingProvider,
     *,
     deadline: float,
     lodging_options: tuple[LodgingEvidence, ...] = (),
@@ -86,8 +88,10 @@ def prepare_choices(
     readiness = validate_draft(draft)
     if readiness.status != "ready_for_route_lookup":
         raise InputUnavailable("Trip draft is incomplete")
-    if draft.transport != "car":
-        raise InputUnavailable("Only static driving is supported")
+    if draft.transport not in {"car", "public_transport"}:
+        raise InputUnavailable("Transport is not specified")
+    if draft.transport == "public_transport" and isinstance(provider, StaticMatrixProvider):
+        raise InputUnavailable("Public transport requires a scheduled routing provider")
     try:
         lodging = checked_lodging_evidence(draft, lodging_options)
     except ValueError as exc:
@@ -129,7 +133,7 @@ def prepare_choices(
     if len(set(sites.values())) != len(sites) or len(set(catalog_ids)) != len(catalog_ids):
         raise InputUnavailable("Duplicate or ambiguous candidate locations")
     if len(points) > 100:
-        raise InputUnavailable("OSRM matrix point limit exceeded")
+        raise InputUnavailable("Route location limit exceeded")
     if len(windows) > 300:
         raise InputUnavailable("Too many activity windows")
     dwell = {c.id: c.dwell_minutes for c in readiness.effective_candidates}
@@ -172,15 +176,24 @@ def prepare_choices(
         raise TimeoutError
     if len(points) == 1:
         raise InputUnavailable("At least two distinct route locations required")
-    matrix = provider.matrix(points)
-    if len(matrix) != len(points) or any(len(row) != len(points) for row in matrix):
-        raise RoutingUnavailable("Invalid matrix shape")
-    travel = {
-        (str(i), str(j)): cost.duration_seconds / 60 if cost is not None else None
-        for i, row in enumerate(matrix)
-        for j, cost in enumerate(row)
-        if i != j
-    }
+    travel: dict[tuple[str, str], float | None] = {}
+    lookup: ScheduledTravelLookup | None = None
+    if draft.transport == "car":
+        if not isinstance(provider, StaticMatrixProvider):
+            raise InputUnavailable("Driving requires a static matrix provider")
+        matrix = provider.matrix(points)
+        if len(matrix) != len(points) or any(len(row) != len(points) for row in matrix):
+            raise RoutingUnavailable("Invalid matrix shape")
+        travel = {
+            (str(i), str(j)): cost.duration_seconds / 60 if cost is not None else None
+            for i, row in enumerate(matrix)
+            for j, cost in enumerate(row)
+            if i != j
+        }
+    else:
+        lookup = ScheduledTravelLookup(
+            provider, {str(i): point for i, point in enumerate(points)}, deadline=deadline
+        )
     return (
         tuple(
             tuple(
@@ -192,6 +205,7 @@ def prepare_choices(
                     tuple(activities[day.date]),
                     travel,
                     max_travel_minutes=day.max_travel_minutes,
+                    travel_at=lookup.for_day(day.date) if lookup is not None else None,
                 )
                 for origin in origins
                 for destination in destinations
@@ -207,7 +221,7 @@ def prepare_choices(
 def prepare_trip(
     draft: TripDraft,
     windows: tuple[ActivityWindow, ...],
-    provider: StaticMatrixProvider,
+    provider: RoutingProvider,
     *,
     deadline: float,
 ) -> tuple[tuple[DayInput, ...], dict[str, UUID], frozenset[str]]:
@@ -219,7 +233,7 @@ def prepare_trip(
 def prepare(
     draft: TripDraft,
     windows: tuple[ActivityWindow, ...],
-    provider: StaticMatrixProvider,
+    provider: RoutingProvider,
     *,
     deadline: float,
 ) -> tuple[DayInput, dict[str, UUID]]:
@@ -237,7 +251,7 @@ class DraftTimeCellSolver:
         self,
         draft: TripDraft,
         windows: tuple[ActivityWindow, ...],
-        provider: StaticMatrixProvider,
+        provider: RoutingProvider,
         *,
         lodging_options: tuple[LodgingEvidence, ...] = (),
     ) -> None:
@@ -262,7 +276,7 @@ class DraftTimeCellSolver:
         except InputUnavailable as exc:
             return SolveResult(status="failed", detail=str(exc))
         except RoutingUnavailable:
-            return SolveResult(status="failed", detail="Route matrix unavailable")
+            return SolveResult(status="failed", detail="Route data unavailable")
         except TimeoutError:
             return SolveResult(status="no_solution_found", detail="Preparation deadline exceeded")
         remaining = deadline - monotonic()
@@ -291,7 +305,12 @@ class DraftTimeCellSolver:
             plan = self._decode_plan(draft, solved, mapping, stays)
             validate_result(draft, SolveResult(status="feasible", plans=[plan]))
             validate_lodging_selection(draft, plan, self._lodging_options)
-            verification = verify_plan_timing(draft, plan, self._provider)
+            try:
+                verification = verify_plan_timing(
+                    draft, plan, self._provider, calculation_deadline=deadline
+                )
+            except TimeoutError:
+                return self._partial(plans, "no_solution_found", "Verification deadline exceeded")
             if monotonic() >= deadline:
                 return self._partial(plans, "no_solution_found", "Verification deadline exceeded")
             if verification.status == "unverified":
