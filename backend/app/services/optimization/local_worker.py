@@ -5,28 +5,51 @@ from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from time import monotonic, sleep
 
+from app.domain.planning import Transport
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.draft_time_cell import DraftTimeCellSolver
 from app.services.optimization.jobs import JobConflict
 from app.services.optimization.local_jobs import Claim, LocalJobStore, configured_local_jobs
+from app.services.routing.contracts import RoutingProvider, RoutingUnavailable
 from app.services.routing.osrm import OsrmProvider
+from app.services.routing.otp import OtpProvider
+
+
+def configured_worker_provider(transport: Transport | None) -> RoutingProvider:
+    try:
+        if transport == "car":
+            return OsrmProvider(os.environ.get("OSRM_BASE_URL", ""), timeout=5)
+        if transport == "public_transport":
+            return OtpProvider(os.environ.get("OTP_BASE_URL", ""), timeout=5)
+    except ValueError as exc:
+        raise RoutingUnavailable("Selected routing engine is not configured") from exc
+    raise RoutingUnavailable("Transport is not specified")
+
+
+def solve_claim(claim: Claim, *, provider: RoutingProvider | None = None) -> SolveResult:
+    """Use the saved transport, never the other engine as a fallback."""
+    try:
+        engine = (
+            provider if provider is not None else configured_worker_provider(claim.draft.transport)
+        )
+        solver = DraftTimeCellSolver(
+            claim.draft,
+            tuple(w.window() for w in claim.request.windows),
+            engine,
+            lodging_options=tuple(claim.request.lodging_options),
+        )
+        return solver.solve(
+            claim.draft, max_plans=claim.request.requested_plans, deadline=monotonic() + 30
+        )
+    except RoutingUnavailable:
+        return SolveResult(status="failed", detail="Selected routing engine unavailable")
+    except Exception:
+        return SolveResult(status="failed", detail="Development worker failed")
 
 
 def calculate(claim: Claim, sender: Connection) -> None:
     with sender:
-        try:
-            provider = OsrmProvider(os.environ.get("OSRM_BASE_URL", ""), timeout=5)
-            solver = DraftTimeCellSolver(
-                claim.draft,
-                tuple(w.window() for w in claim.request.windows),
-                provider,
-                lodging_options=tuple(claim.request.lodging_options),
-            )
-            result = solver.solve(
-                claim.draft, max_plans=claim.request.requested_plans, deadline=monotonic() + 30
-            )
-        except Exception:
-            result = SolveResult(status="failed", detail="Development worker failed")
+        result = solve_claim(claim)
         sender.send_bytes(result.model_dump_json().encode("utf-8"))
 
 

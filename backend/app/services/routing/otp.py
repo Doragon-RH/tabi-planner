@@ -124,6 +124,8 @@ class OtpProvider:
     ) -> TravelCost | None:
         if departure.utcoffset() is None:
             raise ValueError("departure must be timezone-aware")
+        if origin == destination:
+            return TravelCost(0, 0)
         payload = {
             "query": QUERY,
             "variables": {

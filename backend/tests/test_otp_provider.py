@@ -9,6 +9,7 @@ from app.services.routing.otp import OtpProvider
 JST = timezone(timedelta(hours=9))
 START = datetime(2027, 4, 1, 9, tzinfo=JST)
 POINT = Coordinate(35, 135)
+DESTINATION = Coordinate(35.1, 135)
 
 
 def test_travel_cost_includes_initial_wait_and_transfer() -> None:
@@ -40,7 +41,7 @@ def test_travel_cost_includes_initial_wait_and_transfer() -> None:
         }
 
     provider = OtpProvider("http://localhost:8080", request=request)
-    cost = provider.route(POINT, POINT, START)
+    cost = provider.route(POINT, DESTINATION, START)
     assert cost is not None
     assert cost.duration_seconds == 2700
     assert cost.distance_meters == 3300
@@ -57,7 +58,7 @@ def test_missing_data_or_search_window_is_not_no_route(code: str) -> None:
         },
     )
     with pytest.raises(RoutingUnavailable):
-        provider.route(POINT, POINT, START)
+        provider.route(POINT, DESTINATION, START)
 
 
 def test_explicit_absence_of_both_modes() -> None:
@@ -75,4 +76,14 @@ def test_explicit_absence_of_both_modes() -> None:
             }
         },
     )
-    assert provider.route(POINT, POINT, START) is None
+    assert provider.route(POINT, DESTINATION, START) is None
+
+
+def test_same_coordinate_has_zero_travel_without_network() -> None:
+    def unexpected(*_: object) -> dict[str, Any]:
+        raise AssertionError("No network query is required")
+
+    provider = OtpProvider("http://localhost:8080", request=unexpected)
+    cost = provider.route(POINT, POINT, START)
+    assert cost is not None
+    assert cost.duration_seconds == cost.distance_meters == 0
