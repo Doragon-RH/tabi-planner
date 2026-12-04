@@ -191,7 +191,9 @@ def evaluate(
     for repeat in range(1, repeats + 1):
         for case in cases:
             trials.append(
-                evaluate_case(catalog, case, repeat, base_url, model, timeout, request, selection_mode)
+                evaluate_case(
+                    catalog, case, repeat, base_url, model, timeout, request, selection_mode
+                )
             )
     return trials
 
