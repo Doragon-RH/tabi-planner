@@ -63,9 +63,10 @@ def inspect_gtfs(path: Path, *, max_uncompressed_bytes: int = 500_000_000) -> Fe
                 if name not in files:
                     issues.append(f"missing {name}")
                     continue
-                with archive.open(name) as raw, io.TextIOWrapper(
-                    raw, encoding="utf-8-sig", newline=""
-                ) as text:
+                with (
+                    archive.open(name) as raw,
+                    io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as text,
+                ):
                     # Bound the header before parsing it.
                     header = text.readline(65537)
                     if len(header) > 65536:
