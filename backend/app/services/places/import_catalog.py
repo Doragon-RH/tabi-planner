@@ -1,6 +1,7 @@
 """Convert reviewed regional POI exports into the existing local catalog format."""
 
 import argparse
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -153,6 +154,52 @@ def convert(
     return accepted, dict(rejected)
 
 
+def import_report(
+    records: list[CatalogPlace],
+    skipped: dict[str, int],
+    raw: bytes,
+    encoded: bytes,
+    *,
+    source: Source,
+    dataset_version: str,
+    license_name: str,
+    region: str,
+    expectations: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """Record reproducible import and operator-selected search checks."""
+    catalog = PlaceCatalog(records)
+    checks = []
+    for query, expected_id in expectations:
+        if not query.strip() or not expected_id.strip():
+            raise ValueError("search check requires query and expected catalog ID")
+        hits = catalog.search(query, region=region, limit=20)
+        ids = [place.catalog_id for place in hits]
+        checks.append(
+            {
+                "query": query,
+                "expected_id": expected_id,
+                "returned_ids": ids,
+                "passed": expected_id in ids,
+            }
+        )
+    return {
+        "source": source,
+        "dataset_version": dataset_version,
+        "license": license_name,
+        "region": region,
+        "input_sha256": hashlib.sha256(raw).hexdigest(),
+        "output_sha256": hashlib.sha256(encoded).hexdigest(),
+        "input_bytes": len(raw),
+        "output_bytes": len(encoded),
+        "accepted": len(records),
+        "skipped": skipped,
+        "categories": dict(sorted(Counter(place.category for place in records).items())),
+        "opening_hours_present": sum(place.opening_hours is not None for place in records),
+        "opening_hours_unknown": sum(place.opening_hours is None for place in records),
+        "search_checks": checks,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=["osm", "overture"], required=True)
@@ -161,6 +208,10 @@ def main() -> None:
     parser.add_argument("--dataset-version", required=True)
     parser.add_argument("--reviewed-license", required=True)
     parser.add_argument("--region", required=True)
+    parser.add_argument("--min-records", type=int, default=0)
+    parser.add_argument(
+        "--expect", nargs=2, action="append", default=[], metavar=("QUERY", "CATALOG_ID")
+    )
     args = parser.parse_args()
     with args.input.open("rb") as stream:
         raw = stream.read(MAX_INPUT_BYTES + 1)
@@ -180,10 +231,26 @@ def main() -> None:
     encoded = payload.encode("utf-8")
     if len(encoded) > MAX_OUTPUT_BYTES:
         parser.error("output exceeds local catalog limit")
+    if args.min_records < 0 or len(records) < args.min_records:
+        parser.error("regional catalog does not meet minimum record count")
+    report = import_report(
+        records,
+        skipped,
+        raw,
+        encoded,
+        source=args.source,
+        dataset_version=args.dataset_version,
+        license_name=args.reviewed_license,
+        region=args.region,
+        expectations=[(query, expected) for query, expected in args.expect],
+    )
+    if any(not check["passed"] for check in report["search_checks"]):
+        print(json.dumps(report, ensure_ascii=False))
+        parser.error("one or more expected facility IDs were not found")
     # Do not overwrite an existing reviewed dataset.
     with args.output.open("xb") as stream:
         stream.write(encoded)
-    print(json.dumps({"accepted": len(records), "skipped": skipped}, ensure_ascii=False))
+    print(json.dumps(report, ensure_ascii=False))
 
 
 if __name__ == "__main__":

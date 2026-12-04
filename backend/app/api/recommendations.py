@@ -29,6 +29,8 @@ class SuggestedPlace(DomainModel):
     source: str
     dataset_version: str
     license: str
+    opening_hours: str | None = None
+    source_url: str | None = None
     reason: str
 
 
@@ -80,6 +82,8 @@ def create_recommendations_router(
                     source=item.place.source,
                     dataset_version=item.place.dataset_version,
                     license=item.place.license,
+                    opening_hours=item.place.opening_hours,
+                    source_url=item.place.source_url,
                     reason=item.reason,
                 )
                 for item in suggestions

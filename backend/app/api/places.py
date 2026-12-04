@@ -20,6 +20,24 @@ class SearchPlace(DomainModel):
     source: str
     dataset_version: str
     license: str
+    opening_hours: str | None = None
+    source_url: str | None = None
+
+    @classmethod
+    def from_catalog(cls, place: CatalogPlace) -> "SearchPlace":
+        return cls(
+            catalog_id=place.catalog_id,
+            name=place.name,
+            latitude=place.latitude,
+            longitude=place.longitude,
+            category=place.category,
+            region=place.region,
+            source=place.source,
+            dataset_version=place.dataset_version,
+            license=place.license,
+            opening_hours=place.opening_hours,
+            source_url=place.source_url,
+        )
 
 
 class SearchResponse(DomainModel):
@@ -64,20 +82,17 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
         active = active_catalog()
         return SearchResponse(
             places=[
-                SearchPlace(
-                    catalog_id=place.catalog_id,
-                    name=place.name,
-                    latitude=place.latitude,
-                    longitude=place.longitude,
-                    category=place.category,
-                    region=place.region,
-                    source=place.source,
-                    dataset_version=place.dataset_version,
-                    license=place.license,
-                )
+                SearchPlace.from_catalog(place)
                 for place in active.search(q, region=region, category=category, limit=limit)
             ]
         )
+
+    @router.get("/catalog", response_model=SearchPlace)
+    def lookup(catalog_id: Annotated[str, Query(min_length=1, max_length=200)]) -> SearchPlace:
+        place = active_catalog().get(catalog_id)
+        if place is None:
+            raise HTTPException(404, "Facility not found in configured catalog")
+        return SearchPlace.from_catalog(place)
 
     router.include_router(create_recommendations_router(active_catalog))
     return router
