@@ -154,9 +154,7 @@ def expect(response, status: int, label: str):
     return response
 
 
-def exercise_queue(
-    db_url: str, h1: dict[str, str], h2: dict[str, str], owner: str
-) -> None:
+def exercise_queue(db_url: str, h1: dict[str, str], h2: dict[str, str], owner: str) -> None:
     with disposable_queue(db_url) as store:
         app = FastAPI()
         app.include_router(create_trips_router(jobs=store))
