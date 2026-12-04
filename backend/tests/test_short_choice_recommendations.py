@@ -39,7 +39,7 @@ def test_short_codes_refuse_persistent_ids_and_freeform_reasons() -> None:
         agent = OllamaRecommender(
             "http://localhost:11434",
             "fixture",
-            request=lambda *_: {"message": {"content": json.dumps(output)}},
+            request=lambda *_, output=output: {"message": {"content": json.dumps(output)}},
             selection_mode="short_code",
         )
         with pytest.raises(RecommendationUnavailable):
