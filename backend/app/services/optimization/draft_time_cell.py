@@ -121,8 +121,13 @@ def prepare(
         mapping[aid] = w.candidate_id
         activities.append(
             Activity(
-                aid, sites[w.candidate_id], w.kind, dwell[w.candidate_id],
-                w.opens, w.closes, w.score,
+                aid,
+                sites[w.candidate_id],
+                w.kind,
+                dwell[w.candidate_id],
+                w.opens,
+                w.closes,
+                w.score,
             )
         )
     if set(mapping.values()) != set(sites):
@@ -143,8 +148,14 @@ def prepare(
         if i != j
     }
     return DayInput(
-        start, end, origin, destination, tuple(activities), travel,
-        max_travel_minutes=day.max_travel_minutes, required_sites=required,
+        start,
+        end,
+        origin,
+        destination,
+        tuple(activities),
+        travel,
+        max_travel_minutes=day.max_travel_minutes,
+        required_sites=required,
     ), mapping
 
 

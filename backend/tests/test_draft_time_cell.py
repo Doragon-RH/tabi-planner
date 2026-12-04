@@ -76,9 +76,7 @@ class MatrixFixture:
         self.calls += 1
         if self.fail:
             raise RoutingUnavailable("fixture")
-        return tuple(
-            tuple(TravelCost(0 if a == b else 300, None) for b in points) for a in points
-        )
+        return tuple(tuple(TravelCost(0 if a == b else 300, None) for b in points) for a in points)
 
     def route(
         self, origin: Coordinate, destination: Coordinate, departure: datetime
@@ -126,9 +124,7 @@ def test_unsupported_transport_and_deadline() -> None:
     draft, windows = fixture()
     provider = MatrixFixture()
     solver = DraftTimeCellSolver(draft, windows, provider)
-    assert (
-        solver.solve(draft, max_plans=1, deadline=monotonic() - 1).status == "no_solution_found"
-    )
+    assert solver.solve(draft, max_plans=1, deadline=monotonic() - 1).status == "no_solution_found"
     transit = draft.model_copy(update={"transport": "public_transport"})
     solver = DraftTimeCellSolver(transit, windows, provider)
     assert solver.solve(transit, max_plans=1, deadline=monotonic() + 5).status == "failed"
