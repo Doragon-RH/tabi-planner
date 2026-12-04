@@ -66,7 +66,11 @@ def verify_plan_timing(
     """
     validate_result(draft, SolveResult(status="feasible", plans=[plan]))
     assert draft.start_location is not None and draft.end_location is not None
-    lodging = selected_lodging or {}
+    lodging = {stay.day: stay.location for stay in plan.lodging}
+    for date_key, location in (selected_lodging or {}).items():
+        if date_key in lodging and lodging[date_key] != location:
+            raise ValueError("Conflicting selected lodging")
+        lodging[date_key] = location
     candidates = {item.id: item for item in draft.candidates}
     dwell = {item.id: item.dwell_minutes for item in validate_draft(draft).effective_candidates}
     issues: list[VerificationIssue] = []

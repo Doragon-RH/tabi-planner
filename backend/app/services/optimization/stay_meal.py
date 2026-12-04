@@ -6,6 +6,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from app.domain.planning import DomainModel, Location, TripDraft
+from app.services.optimization.contracts import Plan, PlannedLodging
 
 
 class MealWindow(DomainModel):
@@ -102,3 +103,71 @@ def prepare_stay_meal_input(
             )
     # User-selected restaurants stay in draft.candidates with their original priorities.
     return StayMealInput(lodging=lodging, meals=meals)
+
+
+# Conservative development bounds; not commercial limits.
+MAX_LODGING_PER_NIGHT = 4
+MAX_LODGING_OPTIONS = 40
+
+
+class LodgingEvidence(DomainModel):
+    day: date
+    location: Location
+    source: str = Field(min_length=1, max_length=500)
+
+
+def checked_lodging_evidence(
+    draft: TripDraft, options: tuple[LodgingEvidence, ...]
+) -> dict[date, tuple[PlannedLodging, ...]]:
+    """Reject extraneous, ambiguous or missing lodging evidence before routing."""
+    if len(options) > MAX_LODGING_OPTIONS:
+        raise ValueError("Too many lodging options")
+    choices: dict[date, tuple[PlannedLodging, ...]] = {}
+    nights = {day.date: day.overnight for day in draft.days if day.overnight is not None}
+    for option in options:
+        night = nights.get(option.day)
+        if night is None or night.mode != "undecided":
+            raise ValueError("Unexpected lodging option for this date")
+    for day, night in nights.items():
+        assert night is not None
+        if night.mode == "booked":
+            if night.location is None:
+                raise ValueError("Booked lodging location missing")
+            checked_options([night.location])
+            choices[day] = (PlannedLodging(day=day, location=night.location, mode="booked"),)
+            continue
+        candidates = [option for option in options if option.day == day]
+        if not 1 <= len(candidates) <= MAX_LODGING_PER_NIGHT:
+            raise ValueError("Provide one to four lodging options for every undecided night")
+        points: set[tuple[float, float]] = set()
+        identities: set[str] = set()
+        stays: list[PlannedLodging] = []
+        for option in candidates:
+            location = option.location
+            if location.latitude is None or location.longitude is None:
+                raise ValueError("Lodging option coordinates are unresolved")
+            point = (location.latitude, location.longitude)
+            if point in points or (location.catalog_id and location.catalog_id in identities):
+                raise ValueError("Duplicate lodging option")
+            points.add(point)
+            if location.catalog_id:
+                identities.add(location.catalog_id)
+            stays.append(
+                PlannedLodging(
+                    day=day, location=location, mode="suggested", source=option.source
+                )
+            )
+        choices[day] = tuple(stays)
+    return choices
+
+
+def validate_lodging_selection(
+    draft: TripDraft, plan: Plan, options: tuple[LodgingEvidence, ...]
+) -> None:
+    choices = checked_lodging_evidence(draft, options)
+    selected = {stay.day: stay for stay in plan.lodging}
+    if any(stay not in choices.get(stay.day, ()) for stay in plan.lodging):
+        raise ValueError("Lodging selection does not match submitted options")
+    for day, stays in choices.items():
+        if stays[0].mode == "suggested" and day not in selected:
+            raise ValueError("Missing suggested lodging")
