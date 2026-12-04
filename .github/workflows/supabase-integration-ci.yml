@@ -1,0 +1,46 @@
+name: Supabase Integration CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/supabase_integration.py", ".github/workflows/supabase-integration-ci.yml"]
+  push:
+    branches: [main, develop]
+    paths: ["supabase/**", "backend/app/api/trips.py", "backend/app/services/auth/**", "backend/app/services/persistence/**", "backend/scripts/supabase_integration.py", ".github/workflows/supabase-integration-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-auth-rest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install locked backend
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.13.12
+          uv sync --locked
+      - name: Start only disposable local services
+        run: |
+          supabase start --help
+          supabase status --help
+          umask 077
+          supabase start --output-format json > "$RUNNER_TEMP/supabase-start.json"
+          supabase status --env --output-format json > "$RUNNER_TEMP/supabase-env.json"
+      - name: Run Auth and Data API integration test
+        working-directory: backend
+        run: uv run --locked python -m scripts.supabase_integration "$RUNNER_TEMP/supabase-env.json"
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/supabase-start.json" "$RUNNER_TEMP/supabase-env.json"
+          supabase stop
