@@ -111,7 +111,7 @@ def verify_transfer() -> None:
     else:
         assert closed is not None and closed.transit_details is not None
         assert all(s.mode not in {"BUS", "RAIL"} for s in closed.transit_details.segments)
-    print("Real OTP bus-to-rail transfer, seven-minute gap, geometry and missed-service checks passed")
+    print("Real OTP bus-to-rail transfer, geometry and missed-service checks passed")
 
 
 def main() -> None:
