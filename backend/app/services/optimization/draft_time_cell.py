@@ -13,6 +13,7 @@ from app.services.optimization.contracts import (
     ExcludedCandidate,
     Plan,
     PlannedLodging,
+    PlannedTravelLeg,
     PlannedVisit,
     SolveResult,
     validate_result,
@@ -304,4 +305,18 @@ class DraftTimeCellSolver:
             return SolveResult(
                 status="no_solution_found", detail="Route recheck rejected incumbent"
             )
+        plan.travel_legs = [
+            PlannedTravelLeg(
+                day=leg.day,
+                origin=leg.origin,
+                destination=leg.destination,
+                depart_at=leg.depart_at,
+                arrive_at=leg.arrive_at,
+                duration_seconds=leg.duration_seconds,
+                distance_meters=leg.distance_meters,
+            )
+            for leg in verification.legs
+        ]
+        result = SolveResult(status="feasible", plans=[plan])
+        validate_result(draft, result)
         return result

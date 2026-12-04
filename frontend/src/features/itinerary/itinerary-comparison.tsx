@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { priorityLabels, type Candidate, type TravelDay } from "../planning/types";
-import { isCurrentResult, presentPlan, resultMessages, type SolveResult, type TripVersion } from "./presentation";
+import { isCurrentResult, presentPlan, resultMessages, travelMinutes, type SolveResult, type TravelLeg, type TripVersion } from "./presentation";
+
+function TravelLegLine({ leg }: { leg: TravelLeg }) {
+  return <div className="my-2 border-l-2 border-slate-300 py-1 pl-3 text-xs text-slate-600">
+    <p>{leg.origin} → {leg.destination}</p>
+    <p>移動 {leg.depart_at.slice(11, 19)}発・{leg.arrive_at.slice(11, 19)}到着見込み ／ {travelMinutes(leg.duration_seconds)}
+      {leg.distance_meters === null ? " ／ 移動距離不明" : " ／ 約" + (leg.distance_meters / 1000).toFixed(1) + "km"}</p>
+  </div>;
+}
 
 export function ItineraryComparison({ result, candidates, travelDays, calculated, current, onReplan }: {
   result: SolveResult;
@@ -37,7 +45,7 @@ export function ItineraryComparison({ result, candidates, travelDays, calculated
     <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5">
       <div>
         <h2 className="text-xl font-bold">旅行プラン</h2>
-        <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動時間や営業時間の詳細な検証情報はまだ表示していません。提案宿泊地の空室・料金・チェックイン時間は未確認です。</p>
+        <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動時間は計算時の経路データによる見積もりであり、当日の交通状況を保証しません。営業時間・宿泊地の空室・料金・チェックイン時間は別途確認してください。</p>
       </div>
       <div className="flex flex-wrap gap-2" aria-label="プラン選択">
         {plans.map((item, i) => (
@@ -47,6 +55,8 @@ export function ItineraryComparison({ result, candidates, travelDays, calculated
             <span className="block">訪問 {item.visitCount}件 ／ 除外 {item.excluded.length}件</span>
             <span className="block text-xs">必須 {item.priorityCounts.must}・希望 {item.priorityCounts.want}・興味 {item.priorityCounts.interested}</span>
             <span className="block text-xs">滞在合計 約{Math.round(item.dwellSeconds / 60)}分</span>
+            <span className="block text-xs">{item.travelSeconds === null ? "移動時間未取得" : "移動合計 " + travelMinutes(item.travelSeconds)}</span>
+            {item.distanceMeters !== null && <span className="block text-xs">移動距離 約{(item.distanceMeters / 1000).toFixed(1)}km</span>}
           </button>
         ))}
       </div>
@@ -55,14 +65,19 @@ export function ItineraryComparison({ result, candidates, travelDays, calculated
         <div key={day.day}>
           <h3 className="mb-2 font-semibold">{day.day}</h3>
           <ol className="space-y-2">
-            {day.visits.map((visit) => (
-              <li key={visit.candidate_id} className="rounded-lg border border-slate-200 p-3">
+            {day.visits.map((visit, i) => (
+              <li key={visit.candidate_id}>
+                {day.legs && <TravelLegLine leg={day.legs[i]} />}
+                <div className="rounded-lg border border-slate-200 p-3">
                 <p className="text-xs text-slate-600">{visit.arrival.slice(0, 5)}〜{visit.departure.slice(0, 5)}</p>
                 <p className="font-medium">{visit.name}</p>
                 <p className="text-xs text-emerald-800">{priorityLabels[visit.priority]}</p>
+                </div>
               </li>
             ))}
           </ol>
+          {day.legs && <TravelLegLine leg={day.legs[day.legs.length - 1]} />}
+          {day.legs === null && <p className="text-xs text-slate-500">この保存結果の移動区間データはありません。</p>}
           {day.lodging && <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
             <p className="text-xs">{day.lodging.mode === "booked" ? "予約済み宿泊先（固定）" : "提案宿泊地（未予約）"}</p>
             <p className="font-medium">{day.lodging.location.name}</p>

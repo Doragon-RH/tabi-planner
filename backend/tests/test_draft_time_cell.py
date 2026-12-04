@@ -146,6 +146,10 @@ def test_real_worker_with_gurobi() -> None:
     plan = result.result.plans[0]
     assert [v.candidate_id for v in plan.visits] == [c.id for c in draft.candidates[:3]]
     assert [v.candidate_id for v in plan.excluded] == [draft.candidates[3].id]
+    assert plan.travel_legs is not None and len(plan.travel_legs) == 4
+    assert sum(leg.duration_seconds for leg in plan.travel_legs) == 1200
+    assert all(leg.distance_meters is None for leg in plan.travel_legs)
+    assert plan.travel_legs[0].origin == plan.travel_legs[-1].destination == "depot fixture"
 
 
 def test_real_gurobi_route_recheck_and_required_restaurant() -> None:
