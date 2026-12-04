@@ -42,6 +42,13 @@ jobs:
           supabase db advisors
           supabase migration list --help
           supabase migration list
+      - name: Validate private shared queue draft (local DB only, not a migration)
+        run: |
+          docker exec -i supabase_db_tabi-planner psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres < supabase/schema-drafts/optimization_queue.sql
+          # PostgreSQL 17 role creators may have ADMIN but no SET permission.
+          # Only this disposable CI admin gets membership, not Data API roles.
+          docker exec -i supabase_db_tabi-planner psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c "grant tabi_queue_service to postgres with set true"
+          python3 supabase/schema-drafts/check_optimization_queue.py
       - name: Stop disposable stack
         if: always()
         run: supabase stop
