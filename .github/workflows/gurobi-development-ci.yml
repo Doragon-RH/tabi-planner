@@ -6,6 +6,7 @@ on:
     paths:
       - "backend/app/services/optimization/**"
       - "backend/tests/test_time_cell.py"
+      - "backend/tests/test_draft_time_cell.py"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
       - ".github/workflows/gurobi-development-ci.yml"
@@ -33,4 +34,4 @@ jobs:
       - name: Install development-only solver
         run: uv pip install --no-deps gurobipy==14.0.0
       - name: Run tiny synthetic MILP tests (development and evaluation only)
-        run: uv run --no-sync pytest -v tests/test_time_cell.py
+        run: uv run --no-sync pytest -v tests/test_time_cell.py tests/test_draft_time_cell.py

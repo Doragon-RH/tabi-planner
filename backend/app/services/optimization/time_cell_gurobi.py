@@ -68,7 +68,11 @@ def decode(day: DayInput, network: Network, chosen: list[Arc]) -> DayResult:
         end = start + network.durations[a.id] * day.slot
         visits.append(Visit(a.id, a.site, start, end))
         score += a.score
-    if by_node or any(a.mandatory and a.id not in used for a in day.activities):
+    if (
+        by_node
+        or not day.required_sites <= seen_sites
+        or any(a.mandatory and a.id not in used for a in day.activities)
+    ):
         raise ValueError("disconnected path or mandatory activity missing")
     for kind in ("lunch", "dinner"):
         if sum(activities[v.activity_id].kind == kind for v in visits) != 1:
@@ -135,8 +139,12 @@ def solve_day(day: DayInput, *, time_limit: float = 30, mip_gap: float = 0.01) -
                     )
                     == 1
                 )
-            for indices in by_site.values():
-                model.addConstr(gp.quicksum(x[j] for j in indices) <= 1)
+            for site, indices in by_site.items():
+                expr = gp.quicksum(x[j] for j in indices)
+                if site in day.required_sites:
+                    model.addConstr(expr == 1)
+                else:
+                    model.addConstr(expr <= 1)
             if day.max_travel_minutes is not None:
                 model.addConstr(
                     gp.quicksum(a.travel * day.slot * x[j] for j, a in enumerate(network.arcs))
