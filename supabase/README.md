@@ -1,16 +1,18 @@
 # Supabase
 
 PostgreSQL + PostGIS、Auth、必要に応じてRealtimeを使用する。
-この段階ではプロジェクトの作成、テーブル定義、認証接続は行わない。
+開発・CIではCLI 3.5.0による使い捨てローカルDBで旅行下書きの初期スキーマとRLSを検証する。Hosted projectは作成・linkしない。
+初回のconfigとmigrationはCLIで生成し、検証後にコミットする。
 
-初回のスキーマ設計時にリポジトリルートで公式Supabase CLIを用いて `supabase init`、`supabase start` を実施する。
-マイグレーションの生成・検証はCLIで実施し、`migrations/` にコミットする。実クラウドDBへの適用は別途承認後に行う。
+```sh
+supabase db start
+supabase test db
+supabase db lint --schema public --level error
+supabase stop
+```
 
-- ユーザーの旅行データは所有者を確認し、公開スキーマのテーブルにはRLSを設定する。
-- クライアントにはpublishable keyのみ公開可能。secret keyやservice_role key、DBパスワードは公開しない。
-- FastAPIでJWTを検証し、所有権と操作権限も検証する。
-- OSMとOvertureの出典、利用条件、更新履歴は追跡する。
-- 全国施設データの容量・インデックス性能が無料枠を超える場合は施設DBの分離も検討する。
-- スキーマ管理をSupabase SQLマイグレーションに統一する方針。Alembicとの二重管理は避ける。
-
+旅行下書きはJSONBで保存し、auth.uid()の所有権・非匿名の確認、列単位の書き込み権限、revisionの自動更新を使う。
+更新・削除のrevision条件は現段階ではFastAPIで強制する。直接Data APIへの書き込みにも競合条件を強制するには、後続でRPC等を設計する。
+施設のPostGIS格納・ライセンス別原本管理、実Auth/PostgRESTの統合試験は別途行う。
+クライアントはpublishable keyのみ。サービスキー・DBパスワードを公開しない。
 参考: https://supabase.com/docs/guides/local-development

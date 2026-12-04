@@ -1,5 +1,7 @@
--- DESIGN DRAFT ONLY: not an applied or CLI-generated migration.
--- Review and generate a migration with the Supabase CLI in a disposable local project.
+-- Bootstrap SQL input for the initial CLI-generated migration.
+-- Never apply directly to a hosted project.
+create extension if not exists postgis with schema extensions;
+
 create table public.trips (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
