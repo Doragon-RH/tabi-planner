@@ -127,7 +127,7 @@ def evaluate_case(
     shortlist = {place.catalog_id for place in candidates}
     model_candidates = (
         narrowed_candidates(case.interests, candidates)
-        if selection_mode == "guarded_short_code"
+        if selection_mode in {"guarded_short_code", "guarded_flat"}
         else candidates
     )
     keys = selection_keys(model_candidates, selection_mode)
@@ -230,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument(
         "--selection-mode",
-        choices=["catalog_id", "short_code", "guarded_short_code"],
+        choices=["catalog_id", "short_code", "guarded_short_code", "guarded_flat"],
         default="catalog_id",
     )
     args = parser.parse_args(argv)
