@@ -76,3 +76,21 @@ export async function searchPlaces(query: string, region: string): Promise<Searc
   if (!Array.isArray(result.places)) throw new Error("施設検索の応答が不正です。");
   return result.places;
 }
+
+export type SuggestedPlace = SearchPlace & { reason: string };
+
+export async function recommendPlaces(region: string, interests: string): Promise<SuggestedPlace[]> {
+  const response = await fetch(apiBaseUrl + "/api/v1/places/recommend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ region, interests }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(75000),
+  });
+  if (response.status === 503) throw new Error("AI推薦は現在利用できません。施設データとローカルLLMの設定を確認してください。");
+  if (response.status === 429) throw new Error("他の推薦処理を実行中です。時間をおいて再試行してください。");
+  if (!response.ok) throw new Error("候補の推薦に失敗しました。");
+  const data: { suggestions: SuggestedPlace[] } = await response.json();
+  if (!Array.isArray(data.suggestions)) throw new Error("推薦の応答形式が不正です。");
+  return data.suggestions;
+}

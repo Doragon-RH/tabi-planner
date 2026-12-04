@@ -3,6 +3,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { validateTrip, type SearchPlace } from "@/lib/api";
 import { PlaceSearch } from "./place-search";
+import { AiRecommendations } from "./ai-recommendations";
 import { LocationEditor } from "./location-editor";
 import {
   buildDays, categoryLabels, defaultDwell, emptyDraft, emptyLocation,
@@ -75,7 +76,7 @@ export function TripPlanner() {
     }));
     setNewName("");
   }
-  function addSearchedPlace(place: SearchPlace) {
+  function addSearchedPlace(place: SearchPlace, source: "search" | "ai" = "search") {
     const id = crypto.randomUUID();
     setDraft((prev) => {
       if (prev.candidates.length >= MAX_CANDIDATES ||
@@ -88,7 +89,7 @@ export function TripPlanner() {
           category: place.category,
           priority: "interested",
           dwell_minutes: null,
-          added_via: "search",
+          added_via: source,
         }],
       };
     });
@@ -131,10 +132,11 @@ export function TripPlanner() {
             placeholder="例：自然の景色、地元のごはん、歴史ある街並み"
             onChange={(e) => update({ interests: e.target.value })} />
         </label>
-        <div className="mt-4 rounded-xl border border-dashed border-emerald-800/30 bg-emerald-50 p-4 text-sm">
-          <span className="font-semibold">AIによる訪問先の提案</span>
-          <p className="mt-1 text-slate-600">開発準備中。現在は下のフォームから気になる場所を手動登録できます。</p>
-        </div>
+        <AiRecommendations key={JSON.stringify([draft.region, draft.interests])}
+          region={draft.region} interests={draft.interests}
+          addedIds={draft.candidates.flatMap((candidate) => candidate.location.catalog_id ? [candidate.location.catalog_id] : [])}
+          full={draft.candidates.length >= MAX_CANDIDATES}
+          onAdd={(place) => addSearchedPlace(place, "ai")} />
       </Panel>
 
       <Panel step="STEP 02" title="行きたい場所を集める" description="全部回れるかどうかは、今は考えなくて大丈夫。気になる候補を自由に登録し、行きたい度合いを選んでください。">

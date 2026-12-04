@@ -1,0 +1,89 @@
+import os
+from collections.abc import Callable
+from threading import BoundedSemaphore
+
+from fastapi import APIRouter, HTTPException
+from pydantic import Field
+
+from app.domain.planning import Category, DomainModel
+from app.services.agent.recommendations import (
+    OllamaRecommender,
+    RecommendationUnavailable,
+)
+from app.services.places.catalog import PlaceCatalog
+
+
+class RecommendationInput(DomainModel):
+    interests: str = Field(default="", max_length=2000)
+    region: str = Field(default="", max_length=200)
+    category: Category | None = None
+
+
+class SuggestedPlace(DomainModel):
+    catalog_id: str
+    name: str
+    latitude: float
+    longitude: float
+    category: Category
+    region: str
+    source: str
+    dataset_version: str
+    license: str
+    reason: str
+
+
+class RecommendationResponse(DomainModel):
+    suggestions: list[SuggestedPlace]
+
+
+def configured_recommender() -> OllamaRecommender:
+    if os.environ.get("APP_ENV", "local") != "local":
+        raise HTTPException(503, "Recommendations are not enabled for public use")
+    url = os.environ.get("OLLAMA_BASE_URL", "")
+    model = os.environ.get("OLLAMA_MODEL", "")
+    try:
+        return OllamaRecommender(url, model)
+    except ValueError as exc:
+        raise HTTPException(503, "Local inference is not configured") from exc
+
+
+def create_recommendations_router(
+    catalog: Callable[[], PlaceCatalog],
+    recommender: Callable[[], OllamaRecommender] = configured_recommender,
+) -> APIRouter:
+    router = APIRouter()
+    slots = BoundedSemaphore(1)
+
+    @router.post("/recommend", response_model=RecommendationResponse)
+    def recommend(request: RecommendationInput) -> RecommendationResponse:
+        if not request.interests and not request.region and request.category is None:
+            raise HTTPException(422, "Provide a preference, region, or category")
+        engine = recommender()
+        places = catalog().search(region=request.region, category=request.category, limit=50)
+        if not slots.acquire(blocking=False):
+            raise HTTPException(429, "Local recommendation is busy")
+        try:
+            suggestions = engine.recommend(request.interests, places)
+        except RecommendationUnavailable as exc:
+            raise HTTPException(503, "Local inference unavailable") from exc
+        finally:
+            slots.release()
+        return RecommendationResponse(
+            suggestions=[
+                SuggestedPlace(
+                    catalog_id=item.place.catalog_id,
+                    name=item.place.name,
+                    latitude=item.place.latitude,
+                    longitude=item.place.longitude,
+                    category=item.place.category,
+                    region=item.place.region,
+                    source=item.place.source,
+                    dataset_version=item.place.dataset_version,
+                    license=item.place.license,
+                    reason=item.reason,
+                )
+                for item in suggestions
+            ]
+        )
+
+    return router
