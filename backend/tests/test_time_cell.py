@@ -63,5 +63,9 @@ def test_overlapping_meal_site_cannot_be_used_twice() -> None:
 def test_mandatory_sight_unavailable() -> None:
     pytest.importorskip("gurobipy")
     day = example()
-    activities = (day.activities[0], replace(day.activities[1], opens=0, closes=30), day.activities[2])
+    activities = (
+        day.activities[0],
+        replace(day.activities[1], opens=0, closes=30),
+        day.activities[2],
+    )
     assert solve_day(replace(day, activities=activities)).status == "infeasible"

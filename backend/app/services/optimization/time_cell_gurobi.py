@@ -7,8 +7,15 @@ from math import isfinite
 from time import monotonic
 
 from app.services.optimization.contracts import SolveStatus
-from app.services.optimization.time_cell import FOOD, SOURCE, Arc, DayInput, Network, Node
-from app.services.optimization.time_cell import build_network
+from app.services.optimization.time_cell import (
+    FOOD,
+    SOURCE,
+    Arc,
+    DayInput,
+    Network,
+    Node,
+    build_network,
+)
 
 
 @dataclass(frozen=True)
@@ -68,14 +75,10 @@ def decode(day: DayInput, network: Network, chosen: list[Arc]) -> DayResult:
             raise ValueError("meal count violation")
     if day.max_travel_minutes is not None and travel > day.max_travel_minutes:
         raise ValueError("travel budget violation")
-    return DayResult(
-        "feasible", tuple(visits), travel, score - day.penalty_per_minute * travel
-    )
+    return DayResult("feasible", tuple(visits), travel, score - day.penalty_per_minute * travel)
 
 
-def solve_day(
-    day: DayInput, *, time_limit: float = 30, mip_gap: float = 0.01
-) -> DayResult:
+def solve_day(day: DayInput, *, time_limit: float = 30, mip_gap: float = 0.01) -> DayResult:
     """Solve one day; never substitute guessed routes or a heuristic result."""
     if not isfinite(time_limit) or time_limit <= 0 or not 0 <= mip_gap <= 1:
         raise ValueError("invalid solver settings")
