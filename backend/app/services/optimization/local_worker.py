@@ -177,6 +177,7 @@ def run_worker(store: WorkerQueue, *, stop: Event | None = None) -> None:
     """Recover polling after a queue outage without replaying an ambiguous claim or finish."""
     delay = 1
     unavailable = False
+
     def wait(seconds: int) -> None:
         if stop is None:
             sleep(seconds)
