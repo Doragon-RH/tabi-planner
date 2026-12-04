@@ -30,9 +30,7 @@ def fixture() -> tuple[TripDraft, Plan]:
     )
     plan = Plan(
         visits=[
-            PlannedVisit(
-                candidate_id=required.id, day=DAY, arrival=time(10), departure=time(11)
-            )
+            PlannedVisit(candidate_id=required.id, day=DAY, arrival=time(10), departure=time(11))
         ],
         excluded=[ExcludedCandidate(candidate_id=optional.id)],
     )
