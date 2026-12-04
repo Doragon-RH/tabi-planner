@@ -76,13 +76,14 @@ export function TripPlanner() {
     setNewName("");
   }
   function addSearchedPlace(place: SearchPlace) {
+    const id = crypto.randomUUID();
     setDraft((prev) => {
       if (prev.candidates.length >= MAX_CANDIDATES ||
           prev.candidates.some((candidate) => candidate.location.catalog_id === place.catalog_id)) return prev;
       return {
         ...prev,
         candidates: [...prev.candidates, {
-          id: crypto.randomUUID(),
+          id,
           location: { name: place.name, latitude: place.latitude, longitude: place.longitude, catalog_id: place.catalog_id },
           category: place.category,
           priority: "interested",

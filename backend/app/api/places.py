@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import ValidationError
 
 from app.domain.planning import Category, DomainModel
 from app.services.places.catalog import CatalogPlace, PlaceCatalog
@@ -57,7 +56,7 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
                 raise HTTPException(503, "Facility catalog is not configured")
             try:
                 active = load_catalog(path)
-            except (OSError, ValueError, ValidationError) as exc:
+            except (OSError, ValueError) as exc:
                 raise HTTPException(503, "Facility catalog unavailable") from exc
         return SearchResponse(
             places=[
