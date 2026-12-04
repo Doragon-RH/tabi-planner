@@ -99,7 +99,7 @@ def prepare_choices(
             points.append(point)
         return site_by_point[point]
 
-    origins = (site(draft.start_location),)
+    origins: tuple[str, ...] = (site(draft.start_location),)
     final = site(draft.end_location)
     boundaries: list[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = []
     stays: dict[tuple[date, str], PlannedLodging] = {}
@@ -109,6 +109,7 @@ def prepare_choices(
         end = start + (end - start) // 15 * 15
         if end <= start:
             raise InputUnavailable("Activity window is shorter than one 15-minute cell")
+        destinations: tuple[str, ...]
         if day.overnight is None:
             destinations = (final,)
         else:
