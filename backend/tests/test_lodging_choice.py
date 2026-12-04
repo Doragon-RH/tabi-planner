@@ -4,13 +4,13 @@ from time import monotonic
 from uuid import uuid4
 
 import pytest
+from test_multi_day_time_cell import DAY, NEXT, Routes, fixture
 
 from app.domain.planning import Location, Lodging
 from app.services.optimization.draft_time_cell import DraftTimeCellSolver
 from app.services.optimization.local_jobs import ActivityEvidence, JobRequest, LocalJobStore
 from app.services.optimization.stay_meal import LodgingEvidence, checked_lodging_evidence
 from app.services.routing.contracts import Coordinate, TravelCost
-from test_multi_day_time_cell import DAY, NEXT, Routes, fixture
 
 
 class LodgingRoutes(Routes):
