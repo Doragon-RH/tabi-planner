@@ -22,7 +22,8 @@ def segment(data: bytes) -> str:
 
 def jwt(payload: dict[str, Any], algorithm: str = "HS256") -> str:
     header = segment(json.dumps({"alg": algorithm, "typ": "JWT"}).encode())
-    return header + "." + segment(json.dumps(payload).encode()) + "." + segment(b"fixture-signature")
+    encoded = segment(json.dumps(payload).encode())
+    return header + "." + encoded + "." + segment(b"fixture-signature")
 
 
 def claims() -> dict[str, Any]:
@@ -93,7 +94,9 @@ def test_claims_and_online_signature_verification_are_both_required(server: Auth
         {"sub": "not-a-uuid"},
     ],
 )
-def test_invalid_claims_are_rejected_before_network(server: AuthServer, patch: dict[str, Any]) -> None:
+def test_invalid_claims_are_rejected_before_network(
+    server: AuthServer, patch: dict[str, Any]
+) -> None:
     token = jwt(claims() | patch)
     with pytest.raises(InvalidCredentials):
         SupabaseAuth(PROJECT, "sb_publishable_fixture").verify(token)

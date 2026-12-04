@@ -77,7 +77,11 @@ def validate_publishable_key(key: str, *, local: bool) -> None:
     if local:
         try:
             header, payload = jwt_fields(key)
-            if header["alg"] == "HS256" and payload.get("role") == "anon" and not payload.get("sub"):
+            if (
+                header["alg"] == "HS256"
+                and payload.get("role") == "anon"
+                and not payload.get("sub")
+            ):
                 return
         except (ValueError, RecursionError):
             pass
