@@ -137,9 +137,7 @@ def solve_day_choices(
             model.Params.OutputFlag = 0
             model.Params.MIPGap = mip_gap
             keys = [
-                (p, j)
-                for p, (_, _, network) in enumerate(paths)
-                for j in range(len(network.arcs))
+                (p, j) for p, (_, _, network) in enumerate(paths) for j in range(len(network.arcs))
             ]
             x = model.addVars(keys, vtype=gp.GRB.BINARY, name="x")
             z = model.addVars(len(paths), vtype=gp.GRB.BINARY, name="day_path")

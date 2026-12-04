@@ -153,9 +153,7 @@ def checked_lodging_evidence(
             if location.catalog_id:
                 identities.add(location.catalog_id)
             stays.append(
-                PlannedLodging(
-                    day=day, location=location, mode="suggested", source=option.source
-                )
+                PlannedLodging(day=day, location=location, mode="suggested", source=option.source)
             )
         choices[day] = tuple(stays)
     return choices

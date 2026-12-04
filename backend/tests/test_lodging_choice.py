@@ -21,9 +21,9 @@ class LodgingRoutes(Routes):
         return tuple(
             tuple(
                 TravelCost(
-                    0 if a == b else (
-                        18000 if a.latitude == 35.1 and round(b.latitude, 2) == 35.03 else 300
-                    ),
+                    0
+                    if a == b
+                    else (18000 if a.latitude == 35.1 and round(b.latitude, 2) == 35.03 else 300),
                     None,
                 )
                 for b in points
