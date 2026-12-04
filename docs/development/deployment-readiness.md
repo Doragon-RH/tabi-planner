@@ -69,3 +69,10 @@ Release Rollback Rehearsal CIはdevelop向けの関連変更と手動実行で�
 preview / production のASGI層で、アプリへの同時リクエストを1プロセス16件、ボディを2MiB、ボディ受信時間を10秒に制限する。Content-Lengthだけでなく分割受信の実サイズも検査し、過大入力413、受信期限408、同時実行上限503（Retry-After: 1）を返す。未完了・不正なボディを認証・DB・JSON処理に渡さない。CORS処理は外側に置き、許可Originに対する制限レスポンスにもCORSヘッダーを返す。低負荷のGET/HEAD /healthは生存確認として分離する。localは従来動作を維持する。
 
 これらは暫定の防御的な初期値で、実負荷試験後に調整する。プロセス単位の上限は利用者単位・全インスタンス共通のレート制限や厳密な費用上限ではない。公開前にCloud Runの同時実行数・最大インスタンス、入口側のレート制限、認証APIの利用枠を別途設定・測定する。公開設定の有効化・課金・契約は行わない。
+
+
+## 検証環境のキューAPI（明示的opt-in）
+
+通常のDockerfileと公開設定は維持する。別のDockerfile.queue-apiはハッシュ固定のpsycopgとlibpq/CAを含み、Gurobiを含めない。HOSTED_QUEUE_API_ENABLED=1かつ明示APP_ENV=previewのみ、既存の認証済み旅行/最適化ジョブルートを共有DBキューへ接続する。HOSTED_SOLVER_LICENSE_REVIEWED=1、同一Supabaseプロジェクトに結び付いたHOSTED_QUEUE_DATABASE_URL、絶対パスのHOSTED_QUEUE_CA_FILE、sb_publishable_キー、専用tabi_queue_api_ログインを必須にする。ワーカー専用ログイン・ローカルキュー/検証権限・ワーカー起動フラグの混在を拒否する。productionでは有効化を拒否し、既定の0では従来どおりルートなし。検証環境でも有料台帳には接続せず無料1案の上限を維持する。
+
+APIはジョブをキューに登録するだけで、既存の独立ワーカーが同じDBのジョブを取得する構成。設定承認フラグは実際のワーカー稼働や商用許諾を証明しない。既存の共有queue_service権限はAPI/workerで共通であり、DB権限のさらなる分離、実TLS接続、ワーカーreadiness・負荷・障害対応、フロントの公開向け有効化、実際のクラウド利用は後続。CIはネットワークなしで別イメージ・依存・認証境界・本番拒否を確認する。クラウドへのデプロイはしない。
