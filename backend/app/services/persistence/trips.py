@@ -29,9 +29,7 @@ class StoredTrip(DomainModel):
     draft: TripDraft
 
 
-RequestRows = Callable[
-    [str, str, dict[str, str], dict[str, Any] | None], list[dict[str, Any]]
-]
+RequestRows = Callable[[str, str, dict[str, str], dict[str, Any] | None], list[dict[str, Any]]]
 
 
 def request_rows(
@@ -94,9 +92,10 @@ class TripStore:
     ) -> StoredTrip:
         if not token or len(token) > 16384 or any(char.isspace() for char in token):
             raise ValueError("invalid user token")
-        query = urlencode(
-            {"select": "id,owner_id,revision,draft", "owner_id": f"eq.{user.id}"} | filters
-        )
+        parameters = {"select": "id,owner_id,revision,draft"} | filters
+        if method != "POST":
+            parameters["owner_id"] = f"eq.{user.id}"
+        query = urlencode(parameters)
         rows = self._request(
             method,
             self._url + "?" + query,
