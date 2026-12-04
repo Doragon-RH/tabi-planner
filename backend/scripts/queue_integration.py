@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from app.domain.planning import Location, TravelDay, TripDraft, VisitCandidate
-from app.services.optimization.contracts import SolveResult
 from app.main import create_app
+from app.services.optimization.contracts import SolveResult
 from app.services.optimization.jobs import JobConflict
 from app.services.optimization.local_worker import process_one
 from app.services.optimization.postgres_jobs import PostgresJobStore
