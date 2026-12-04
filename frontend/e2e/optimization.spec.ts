@@ -40,7 +40,13 @@ const cors = {
 
 test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
 
-test("saved trip can generate and recover a plan without showing stale results", async ({ page }) => {
+for (const multi of [false, true]) {
+test(`saved ${multi ? "multi-day" : "single-day"} trip can generate and recover a plan without showing stale results`, async ({ page }) => {
+  const next = "2027-04-02";
+  const saved = multi ? { ...trip, draft: { ...draft, date_end: next, days: [
+    { ...draft.days[0], overnight: { mode: "booked", location: depot } },
+    { ...draft.days[0], date: next },
+  ] } } : trip;
   // Browser/API contract test only; no real Auth service, database, route engine or solver.
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const expiry = Math.floor(Date.now() / 1000) + 3600;
@@ -72,15 +78,16 @@ test("saved trip can generate and recover a plan without showing stale results",
         const body = req.postDataJSON();
         expect(body.revision).toBe(1);
         expect(body.requested_plans).toBe(1);
-        expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(roles);
+        expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(multi ? ["lunch", "lunch", "sightseeing", "dinner", "dinner", "sightseeing"] : roles);
+        if (multi) expect(body.windows.filter((w: { day: string }) => w.day === next)).toHaveLength(2);
         expect(body.windows[0].score).toBe(0);
-        expect(body.windows[1].score).toBe(8);
+        expect(body.windows[multi ? 2 : 1].score).toBe(8);
         submitted = true;
         return route.fulfill({ status: 202, headers: cors, json: queued });
       }
-      return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...queued, state: "running" } : completed) });
+      return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...queued, state: "running" } : multi ? { ...queued, state: "completed", result: { status: "infeasible", plans: [], detail: null } } : completed) });
     }
-    if (path === "/api/v1/trips/" + tripId) return route.fulfill({ headers: cors, json: trip });
+    if (path === "/api/v1/trips/" + tripId) return route.fulfill({ headers: cors, json: saved });
     return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision: 1, title: draft.title }] });
   });
   page.on("dialog", (dialog) => dialog.accept());
@@ -102,15 +109,27 @@ test("saved trip can generate and recover a plan without showing stale results",
     await group.getByLabel("営業終了").fill("20:00");
     await group.getByLabel("営業時間の確認元").fill("fixture");
     if (roles[i] === "sightseeing") await group.getByLabel("評価スコア").fill("8");
+    if (multi && (roles[i] === "lunch" || roles[i] === "dinner")) {
+      await group.getByRole("button", { name: "営業区間を追加" }).click();
+      await group.getByLabel("訪問可能日").last().selectOption(next);
+      await group.getByLabel("活動の役割").last().selectOption(roles[i]);
+      await group.getByLabel("営業開始").last().fill("09:00");
+      await group.getByLabel("営業終了").last().fill("20:00");
+      await group.getByLabel("営業時間の確認元").last().fill("fixture");
+    }
   }
   await section.getByRole("button", { name: "最適化を開始" }).click();
   await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
-  await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
-  await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
+  if (multi) await expect(section.getByText(/計算モデルの範囲では実行可能な旅程がない/)).toBeVisible();
+  else await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+  if (!multi) await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
   await page.getByLabel("候補地", { exact: true }).first().fill("変更後の候補");
   await expect(page.getByText("旅行条件が変更されたため、以前の計算結果は表示しません。再保存してください。")).toBeVisible();
   await expect(section).toHaveCount(0);
   await openSaved();
   await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
-  await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+  if (multi) await expect(section.getByText(/計算モデルの範囲では実行可能な旅程がない/)).toBeVisible();
+  else await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
 });
+
+}

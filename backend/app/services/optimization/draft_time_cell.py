@@ -1,7 +1,7 @@
 """Bind one checked draft and explicit activity evidence to the notebook MILP."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, time
 from math import isfinite
 from time import monotonic
@@ -18,7 +18,7 @@ from app.services.optimization.contracts import (
 )
 from app.services.optimization.route_verification import coordinate, verify_plan_timing
 from app.services.optimization.time_cell import Activity, DayInput, Kind
-from app.services.optimization.time_cell_gurobi import solve_day
+from app.services.optimization.time_cell_gurobi import solve_days
 from app.services.planning import validate_draft
 from app.services.routing.contracts import (
     Coordinate,
@@ -57,27 +57,23 @@ def local_clock(value: int) -> time:
     return time(value // 60, value % 60)
 
 
-def prepare(
+def prepare_trip(
     draft: TripDraft,
     windows: tuple[ActivityWindow, ...],
     provider: StaticMatrixProvider,
     *,
     deadline: float,
-) -> tuple[DayInput, dict[str, UUID]]:
+) -> tuple[tuple[DayInput, ...], dict[str, UUID], frozenset[str]]:
     readiness = validate_draft(draft)
     if readiness.status != "ready_for_route_lookup":
         raise InputUnavailable("Trip draft is incomplete")
-    if len(draft.days) != 1 or draft.transport != "car":
-        raise InputUnavailable("Only single-day static driving is supported")
+    if draft.transport != "car":
+        raise InputUnavailable("Only static driving is supported")
     if draft.meal_suggestions:
         raise InputUnavailable("Automatic meal candidate generation is not connected")
-    day = draft.days[0]
-    assert day.activity_start is not None and day.activity_end is not None
+    if any(day.overnight is not None and day.overnight.mode != "booked" for day in draft.days):
+        raise InputUnavailable("All overnight lodging must be fixed")
     assert draft.start_location is not None and draft.end_location is not None
-    start, end = minutes(day.activity_start), minutes(day.activity_end)
-    end = start + (end - start) // 15 * 15
-    if end <= start:
-        raise InputUnavailable("Activity window is shorter than one 15-minute cell")
 
     points: list[Coordinate] = []
     site_by_point: dict[Coordinate, str] = {}
@@ -89,7 +85,23 @@ def prepare(
             points.append(point)
         return site_by_point[point]
 
-    origin, destination = site(draft.start_location), site(draft.end_location)
+    origin = site(draft.start_location)
+    final = site(draft.end_location)
+    boundaries: list[tuple[int, int, str, str]] = []
+    for day in draft.days:
+        assert day.activity_start is not None and day.activity_end is not None
+        start, end = minutes(day.activity_start), minutes(day.activity_end)
+        end = start + (end - start) // 15 * 15
+        if end <= start:
+            raise InputUnavailable("Activity window is shorter than one 15-minute cell")
+        if day.overnight is None:
+            destination = final
+        else:
+            assert day.overnight.location is not None
+            destination = site(day.overnight.location)
+        boundaries.append((start, end, origin, destination))
+        origin = destination
+
     sites = {c.id: site(c.location) for c in draft.candidates}
     catalog_ids = [c.location.catalog_id for c in draft.candidates if c.location.catalog_id]
     if len(set(sites.values())) != len(sites) or len(set(catalog_ids)) != len(catalog_ids):
@@ -101,12 +113,12 @@ def prepare(
     dwell = {c.id: c.dwell_minutes for c in readiness.effective_candidates}
     required = frozenset(sites[c.id] for c in draft.candidates if c.priority == "must")
     mapping: dict[str, UUID] = {}
-    activities: list[Activity] = []
-    seen: set[tuple[UUID, Kind, int, int]] = set()
+    activities: dict[date, list[Activity]] = {day.date: [] for day in draft.days}
+    seen: set[tuple[date, UUID, Kind, int, int]] = set()
     for w in windows:
-        key = (w.candidate_id, w.kind, w.opens, w.closes)
+        key = (w.day, w.candidate_id, w.kind, w.opens, w.closes)
         if (
-            w.day != day.date
+            w.day not in activities
             or w.candidate_id not in sites
             or not w.source.strip()
             or w.kind not in {"sightseeing", "lunch", "dinner", "cafe"}
@@ -117,9 +129,9 @@ def prepare(
         ):
             raise InputUnavailable("Invalid or duplicate activity evidence")
         seen.add(key)
-        aid = str(len(activities))
+        aid = str(len(mapping))
         mapping[aid] = w.candidate_id
-        activities.append(
+        activities[w.day].append(
             Activity(
                 aid,
                 sites[w.candidate_id],
@@ -132,8 +144,8 @@ def prepare(
         )
     if set(mapping.values()) != set(sites):
         raise InputUnavailable("Opening windows or activity roles missing for a candidate")
-    if not {"lunch", "dinner"} <= {a.kind for a in activities}:
-        raise InputUnavailable("The initial formulation requires lunch and dinner candidates")
+    if any(not {"lunch", "dinner"} <= {a.kind for a in items} for items in activities.values()):
+        raise InputUnavailable("The initial formulation requires lunch and dinner candidates daily")
     if monotonic() >= deadline:
         raise TimeoutError
     if len(points) == 1:
@@ -147,16 +159,36 @@ def prepare(
         for j, cost in enumerate(row)
         if i != j
     }
-    return DayInput(
-        start,
-        end,
-        origin,
-        destination,
-        tuple(activities),
-        travel,
-        max_travel_minutes=day.max_travel_minutes,
-        required_sites=required,
-    ), mapping
+    return (
+        tuple(
+            DayInput(
+                start,
+                end,
+                origin,
+                destination,
+                tuple(activities[day.date]),
+                travel,
+                max_travel_minutes=day.max_travel_minutes,
+            )
+            for day, (start, end, origin, destination) in zip(draft.days, boundaries, strict=True)
+        ),
+        mapping,
+        required,
+    )
+
+
+def prepare(
+    draft: TripDraft,
+    windows: tuple[ActivityWindow, ...],
+    provider: StaticMatrixProvider,
+    *,
+    deadline: float,
+) -> tuple[DayInput, dict[str, UUID]]:
+    """Compatibility entry point for the original one-day callers."""
+    if len(draft.days) != 1:
+        raise InputUnavailable("Only one day can be returned by prepare")
+    days, mapping, required = prepare_trip(draft, windows, provider, deadline=deadline)
+    return replace(days[0], required_sites=required), mapping
 
 
 class DraftTimeCellSolver:
@@ -178,7 +210,9 @@ class DraftTimeCellSolver:
         if max_plans < 1:
             return SolveResult(status="failed", detail="Invalid plan count")
         try:
-            day_input, mapping = prepare(draft, self._windows, self._provider, deadline=deadline)
+            days, mapping, required = prepare_trip(
+                draft, self._windows, self._provider, deadline=deadline
+            )
         except InputUnavailable as exc:
             return SolveResult(status="failed", detail=str(exc))
         except RoutingUnavailable:
@@ -188,20 +222,20 @@ class DraftTimeCellSolver:
         remaining = deadline - monotonic()
         if remaining <= 0:
             return SolveResult(status="no_solution_found", detail="Preparation deadline exceeded")
-        solved = solve_day(day_input, time_limit=remaining)
+        solved = solve_days(days, required_sites=required, time_limit=remaining)
         if solved.status != "feasible":
             return SolveResult(status=solved.status, detail=solved.detail)
         if monotonic() >= deadline:
             return SolveResult(status="no_solution_found", detail="Calculation deadline exceeded")
-        day = draft.days[0].date
         visits = [
             PlannedVisit(
                 candidate_id=mapping[v.activity_id],
-                day=day,
+                day=day.date,
                 arrival=local_clock(v.start),
                 departure=local_clock(v.end),
             )
-            for v in solved.visits
+            for day, result in zip(draft.days, solved.days, strict=True)
+            for v in result.visits
         ]
         included = {v.candidate_id for v in visits}
         plan = Plan(
