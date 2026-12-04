@@ -14,6 +14,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from scripts.queue_integration import exercise_queue
 
 
 def check(response: httpx.Response, status: int | tuple[int, ...], label: str) -> None:
@@ -125,6 +126,8 @@ def main() -> None:
                 assert raw.json() == []
                 check(api.delete(path + "?revision=2", headers=h1), 204, "owner can delete")
                 check(api.get(path, headers=h1), 404, "deleted trip is absent")
+
+            exercise_queue(env["DB_URL"], h1, h2, one["id"])
 
             logout = http.post("/auth/v1/logout?scope=local", headers={"apikey": publishable, **h1})
             check(logout, (200, 204), "logout")
