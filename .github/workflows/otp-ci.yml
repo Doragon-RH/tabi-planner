@@ -9,6 +9,8 @@ on:
       - "backend/app/services/routing/contracts.py"
       - "backend/app/services/routing/geometry.py"
       - "backend/scripts/otp_smoke.py"
+      - "backend/scripts/otp_transfer_smoke.py"
+      - "backend/tests/test_otp_transfer_fixture.py"
       - "backend/scripts/otp_solver_integration.py"
       - "backend/scripts/regional_otp.py"
       - "backend/tests/test_regional_otp.py"
@@ -83,9 +85,40 @@ jobs:
       - name: Verify timetable-aware optimization and durable worker results
         working-directory: backend
         run: uv run --no-sync python -m scripts.otp_solver_integration
+      - name: Prepare separate bus-to-rail transfer fixture
+        working-directory: backend
+        run: |
+          docker rm -f tabi-otp-ci
+          uv run --no-sync python -m scripts.otp_transfer_smoke prepare "$RUNNER_TEMP/otp-transfer-fixture"
+          osmium cat "$RUNNER_TEMP/otp-transfer-fixture/synthetic.osm" \
+            -o "$RUNNER_TEMP/otp-transfer-fixture/synthetic.osm.pbf"
+          rm "$RUNNER_TEMP/otp-transfer-fixture/synthetic.osm"
+          chmod -R a+rX "$RUNNER_TEMP/otp-transfer-fixture"
+      - name: Build separate transfer graph and restart local OTP
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e JAVA_TOOL_OPTIONS=-Xmx2g \
+            --mount "type=bind,source=$RUNNER_TEMP/otp-transfer-fixture,target=/var/opentripplanner" \
+            "$OTP_IMAGE" --build --save
+          docker run --rm -d --name tabi-otp-transfer-ci -p 127.0.0.1:18080:8080 \
+            -e JAVA_TOOL_OPTIONS=-Xmx2g \
+            --mount "type=bind,source=$RUNNER_TEMP/otp-transfer-fixture,target=/var/opentripplanner,readonly" \
+            "$OTP_IMAGE" --load --serve
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 3 -H 'Content-Type: application/json' \
+              -d '{"query":"{ __typename }"}' http://127.0.0.1:18080/otp/gtfs/v1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify actual mixed-mode transfer and missed connection
+        working-directory: backend
+        run: uv run --no-sync python -m scripts.otp_transfer_smoke verify
       - name: Cleanup
         if: always()
         run: |
           docker logs tabi-otp-ci || true
           docker rm -f tabi-otp-ci || true
-          rm -rf "$RUNNER_TEMP/otp-fixture" "$RUNNER_TEMP/otp-regional-fixture"
+          docker logs tabi-otp-transfer-ci || true
+          docker rm -f tabi-otp-transfer-ci || true
+          rm -rf "$RUNNER_TEMP/otp-fixture" "$RUNNER_TEMP/otp-regional-fixture" "$RUNNER_TEMP/otp-transfer-fixture"
