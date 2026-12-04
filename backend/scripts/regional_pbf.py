@@ -94,9 +94,7 @@ def prepare_pbf(
             raise ValueError("Parent PBF changed during extraction")
         with xml.open("rb") as stream:
             raw = stream.read(MAX_XML_BYTES + 1)
-        return prepare(
-            raw, directory, downloaded=False, synthetic=synthetic, provenance=provenance
-        )
+        return prepare(raw, directory, downloaded=False, synthetic=synthetic, provenance=provenance)
 
 
 def main() -> int:
