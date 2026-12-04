@@ -92,16 +92,52 @@ class TripResult:
     endpoints: tuple[tuple[str, str], ...] = ()
 
 
+# Day endpoints and ordered physical visit sites, independent of time cells.
+RouteSignature = tuple[tuple[str, ...], ...]
+RouteEdge = tuple[int, str, str, str, str]
+
+
+def route_signature(result: TripResult) -> RouteSignature:
+    if result.status != "feasible" or not result.days:
+        raise ValueError("Only feasible trips have route signatures")
+    return tuple(
+        (origin, *(visit.site for visit in day.visits), destination)
+        for day, (origin, destination) in zip(result.days, result.endpoints, strict=True)
+    )
+
+
+def signature_edges(signature: RouteSignature) -> frozenset[RouteEdge]:
+    edges: set[RouteEdge] = set()
+    for i, route in enumerate(signature):
+        if len(route) < 2 or len(set(route[1:-1])) != len(route[1:-1]):
+            raise ValueError("Invalid route signature")
+        for j, (origin, destination) in enumerate(zip(route, route[1:], strict=False)):
+            edges.add(
+                (
+                    i,
+                    "start" if j == 0 else "visit",
+                    origin,
+                    "end" if j == len(route) - 2 else "visit",
+                    destination,
+                )
+            )
+    return frozenset(edges)
+
+
 def solve_day_choices(
     choices: tuple[tuple[DayInput, ...], ...],
     *,
     required_sites: frozenset[str] = frozenset(),
     time_limit: float = 30,
     mip_gap: float = 0.01,
+    excluded_routes: tuple[RouteSignature, ...] = (),
 ) -> TripResult:
     """Choose one daily path and matching overnight endpoints in one MILP."""
     if not choices or not isfinite(time_limit) or time_limit <= 0 or not 0 <= mip_gap <= 1:
         raise ValueError("invalid solver settings")
+    if len(excluded_routes) > 2 or any(len(route) != len(choices) for route in excluded_routes):
+        raise ValueError("Invalid alternative route exclusions")
+    excluded_edges = [signature_edges(route) for route in excluded_routes]
     if any(not variants for variants in choices):
         raise ValueError("empty daily endpoint choices")
     sites = {a.site for variants in choices for day in variants for a in day.activities}
@@ -161,13 +197,28 @@ def solve_day_choices(
                         == gp.quicksum(z[p] for p in right if paths[p][1].origin == location)
                     )
             trip_sites: dict[str, list[tuple[int, int]]] = defaultdict(list)
-            for p, (_, day, network) in enumerate(paths):
+            semantic_edges: dict[RouteEdge, list[tuple[int, int]]] = defaultdict(list)
+            for p, (day_index, day, network) in enumerate(paths):
                 if monotonic() >= deadline:
                     return TripResult("no_solution_found", detail="Time limit building model")
                 outgoing: dict[Node, list[int]] = defaultdict(list)
                 incoming: dict[Node, list[int]] = defaultdict(list)
                 by_activity: dict[str, list[int]] = defaultdict(list)
+                activity_sites = {activity.id: activity.site for activity in day.activities}
                 for j, arc in enumerate(network.arcs):
+                    if excluded_edges:
+                        origin = day.origin if arc.u == SOURCE else activity_sites[arc.u[0]]
+                        destination = (
+                            day.destination if arc.v == network.sink else activity_sites[arc.v[0]]
+                        )
+                        key = (
+                            day_index,
+                            "start" if arc.u == SOURCE else "visit",
+                            origin,
+                            "end" if arc.v == network.sink else "visit",
+                            destination,
+                        )
+                        semantic_edges[key].append((p, j))
                     outgoing[arc.u].append(j)
                     incoming[arc.v].append(j)
                     if arc.v != network.sink:
@@ -209,6 +260,11 @@ def solve_day_choices(
             for site in sites:
                 expr = gp.quicksum(x[path_i, arc_j] for path_i, arc_j in trip_sites[site])
                 model.addConstr(expr == 1 if site in required_sites else expr <= 1)
+            for edges in excluded_edges:
+                model.addConstr(
+                    gp.quicksum(x[p, j] for edge in edges for p, j in semantic_edges[edge])
+                    <= len(edges) - 1
+                )
             remaining = deadline - monotonic()
             if remaining <= 0:
                 return TripResult("no_solution_found", detail="Time limit before optimization")
@@ -237,13 +293,16 @@ def solve_day_choices(
             visited = [v.site for result in results for v in result.visits]
             if len(set(visited)) != len(visited) or not required_sites <= set(visited):
                 raise ValueError("Trip-wide visit constraints violated")
-            return TripResult(
+            result = TripResult(
                 "feasible",
                 tuple(results),
                 sum(result.objective or 0 for result in results),
                 float(model.MIPGap),
                 endpoints=tuple(endpoints),
             )
+            if route_signature(result) in excluded_routes:
+                raise ValueError("Excluded route was repeated")
+            return result
     except (gp.GurobiError, ValueError):
         return TripResult("failed", detail="Solver or solution validation failed")
 
@@ -275,3 +334,64 @@ def solve_day(day: DayInput, *, time_limit: float = 30, mip_gap: float = 0.01) -
     return DayResult(
         solved.status, solved.visits, solved.travel_minutes, solved.objective, result.gap
     )
+
+
+@dataclass(frozen=True)
+class AlternativeResult:
+    status: SolveStatus
+    plans: tuple[TripResult, ...] = ()
+    # True only when the remaining MILP was proved infeasible, not on time limit.
+    exhausted: bool = False
+    detail: str | None = None
+
+
+def solve_alternatives(
+    choices: tuple[tuple[DayInput, ...], ...],
+    *,
+    max_plans: int,
+    required_sites: frozenset[str] = frozenset(),
+    time_limit: float = 30,
+    mip_gap: float = 0.01,
+) -> AlternativeResult:
+    """Development-only generation, under one deadline; no authorization is granted here."""
+    if not 1 <= max_plans <= 3 or not isfinite(time_limit) or time_limit <= 0:
+        raise ValueError("Invalid alternative plan count or time limit")
+    deadline = monotonic() + time_limit
+    plans: list[TripResult] = []
+    signatures: list[RouteSignature] = []
+    for _ in range(max_plans):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return AlternativeResult(
+                "feasible" if plans else "no_solution_found",
+                tuple(plans),
+                detail="Shared calculation time limit reached",
+            )
+        result = solve_day_choices(
+            choices,
+            required_sites=required_sites,
+            time_limit=remaining,
+            mip_gap=mip_gap,
+            excluded_routes=tuple(signatures),
+        )
+        if result.status != "feasible":
+            return AlternativeResult(
+                "feasible" if plans else result.status,
+                tuple(plans),
+                exhausted=result.status == "infeasible",
+                detail=result.detail,
+            )
+        signature = route_signature(result)
+        if signature in signatures:
+            return AlternativeResult(
+                "feasible" if plans else "failed", tuple(plans), detail="Duplicate route returned"
+            )
+        if monotonic() >= deadline:
+            return AlternativeResult(
+                "feasible" if plans else "no_solution_found",
+                tuple(plans),
+                detail="Shared calculation time limit reached",
+            )
+        signatures.append(signature)
+        plans.append(result)
+    return AlternativeResult("feasible", tuple(plans))
