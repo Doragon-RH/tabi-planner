@@ -21,9 +21,9 @@ jobs:
       (github.event.label.name == 'regional-pbf-verification' &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
-      SOURCE_URL: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf
+      LATEST_URL: https://download.geofabrik.de/asia/japan/kanto/kanto-latest.osm.pbf
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -36,12 +36,24 @@ jobs:
           uv sync --locked
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y osmium-tool
+      - name: Resolve the new official Kanto download path without following redirects
+        run: |
+          meta=$(curl --silent --show-error --head --proto '=https' \
+            --connect-timeout 10 --max-time 30 --output /dev/null \
+            --write-out '%{http_code} %{redirect_url}' "$LATEST_URL")
+          status="${meta%% *}"
+          redirect="${meta#* }"
+          source=$(cd backend && uv run --locked python -m scripts.geofabrik_source \
+            --status "$status" --redirect "$redirect" --today "$(date -u +%F)")
+          echo "SOURCE_URL=$source" >> "$GITHUB_ENV"
       - name: Download one public regional PBF snapshot with size and time limits
         run: |
-          curl --fail --silent --show-error --location --max-redirs 3 \
-            --proto '=https' --proto-redir '=https' --connect-timeout 15 \
-            --max-time 300 --max-filesize 800000000 \
-            --output "$RUNNER_TEMP/kanto.osm.pbf" "$SOURCE_URL"
+          status=$(curl --fail --silent --show-error --proto '=https' \
+            --connect-timeout 15 --max-time 600 --speed-time 90 --speed-limit 32768 \
+            --max-filesize 800000000 \
+            --write-out '%{http_code}' --output "$RUNNER_TEMP/kanto.osm.pbf" "$SOURCE_URL")
+          test "$status" = 200
+          test -s "$RUNNER_TEMP/kanto.osm.pbf"
       - name: Cut and verify references, then import the regional catalog
         working-directory: backend
         run: |
@@ -67,3 +79,4 @@ jobs:
         run: |
           docker rm -f tabi-osrm-pbf-ci || true
           rm -rf "$RUNNER_TEMP/regional-pbf" "$RUNNER_TEMP/kanto.osm.pbf"
+
