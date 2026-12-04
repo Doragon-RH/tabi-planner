@@ -1,4 +1,5 @@
 import type { DraftValidation, TripDraft } from "@/features/planning/types";
+import type { ActivityEvidence, JobView } from "@/features/itinerary/job-input";
 
 export type HealthResponse = {
   status: "ok";
@@ -127,4 +128,28 @@ export function updateTrip(token: string, id: string, revision: number, draft: T
 }
 export function deleteTrip(token: string, id: string, revision: number) {
   return tripRequest<void>(token, "/" + encodeURIComponent(id) + "?revision=" + revision, "DELETE");
+}
+
+async function optimizationRequest<T>(token: string, tripId: string, suffix = "", method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(10000);
+  const response = await fetch(apiBaseUrl + "/api/v1/trips/" + encodeURIComponent(tripId) + "/optimization-jobs" + suffix, {
+    method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (response.status === 401) throw new Error("再度ログインしてください。");
+  if (response.status === 404) throw new Error("旅行または開発用の最適化APIが利用できません。");
+  if (response.status === 409) throw new Error("旅行の保存版が変更されたか、計算上限に達しました。");
+  if (response.status === 422) throw new Error("旅行条件と営業時間・役割を確認してください。");
+  if (!response.ok) throw new Error("最適化APIとの通信に失敗しました。");
+  return await response.json() as T;
+}
+export function getOptimizationJob(token: string, tripId: string, signal?: AbortSignal) {
+  return optimizationRequest<JobView | null>(token, tripId, "", "GET", undefined, signal);
+}
+export function startOptimizationJob(token: string, tripId: string, revision: number, windows: ActivityEvidence[]) {
+  return optimizationRequest<JobView>(token, tripId, "", "POST", { revision, requested_plans: 1, windows });
+}
+export function cancelOptimizationJob(token: string, tripId: string, jobId: string) {
+  return optimizationRequest<JobView>(token, tripId, "/" + encodeURIComponent(jobId), "DELETE");
 }

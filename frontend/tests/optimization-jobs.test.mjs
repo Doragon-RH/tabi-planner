@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { activeJob, buildEvidence, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
+
+const candidates = [
+  { id: "a", category: "restaurant", location: { name: "昼食" } },
+  { id: "b", category: "restaurant", location: { name: "夕食" } },
+  { id: "c", category: "sightseeing", location: { name: "観光" } },
+];
+const inputs = {
+  a: { kind: "lunch", opens: "10:00", closes: "14:00", score: "", source: "fixture" },
+  b: { kind: "dinner", opens: "17:00", closes: "24:00", score: "", source: "fixture" },
+  c: { kind: "sightseeing", opens: "09:00", closes: "17:00", score: "8", source: "fixture" },
+};
+test("explicit activity evidence, no fabricated hours or score", () => {
+  assert.equal(initialEvidence(candidates[0]).kind, "");
+  assert.equal(initialEvidence(candidates[2]).score, "");
+  const windows = buildEvidence(candidates, "2027-04-01", inputs);
+  assert.equal(windows[0].score, 0);
+  assert.equal(windows[1].closes, 1440);
+  assert.equal(windows[2].score, 8);
+  assert.throws(() => buildEvidence(candidates, "2027-04-01", { ...inputs, c: { ...inputs.c, score: "" } }));
+  assert.throws(() => buildEvidence(candidates, "2027-04-01", { ...inputs, b: { ...inputs.b, kind: "lunch" } }));
+  assert.throws(() => buildEvidence(candidates, "2027-04-01", { ...inputs, c: { ...inputs.c, source: "" } }));
+});
+test("job results require matching saved trip and revision", () => {
+  const current = { tripId: "trip", revision: 1 };
+  const queued = { id: "job", trip_id: "trip", revision: 1, state: "queued", result: null };
+  assert.equal(activeJob(checkedJob(queued, current)), true);
+  assert.throws(() => checkedJob({ ...queued, revision: 2 }, current));
+  assert.throws(() => checkedJob({ ...queued, trip_id: "different" }, current));
+  assert.throws(() => checkedJob({ ...queued, state: "completed" }, current));
+  assert.throws(() => checkedJob({ ...queued, result: { status: "feasible", plans: [] } }, current));
+  assert.throws(() => checkedJob(queued, current, "different-job"));
+  const done = checkedJob({ ...queued, state: "completed", result: { status: "infeasible", plans: [] } }, current);
+  assert.equal(activeJob(done), false);
+});

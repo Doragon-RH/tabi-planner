@@ -220,7 +220,7 @@ export function TripPlanner() {
         <p className="mt-3 text-xs text-slate-500">{draft.candidates.length} / {MAX_CANDIDATES} 件（開発用の暫定上限）</p>
       </Panel>
 
-      <Panel step="STEP 03" title="旅行の条件を決める" description="日程や移動手段が決まったら設定します。各日の活動時間と宿泊先を調整できます。">
+      <div id="trip-conditions"><Panel step="STEP 03" title="旅行の条件を決める" description="日程や移動手段が決まったら設定します。各日の活動時間と宿泊先を調整できます。">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm font-medium">開始日
             <input type="date" className={field} value={draft.date_start ?? ""} onChange={(e) => changeDate("date_start", e.target.value || null)} />
@@ -281,7 +281,8 @@ export function TripPlanner() {
         )}
       </Panel>
 
-      <Panel step="STEP 04" title="入力を確認する" description="経路検索・最適化に必要な条件がそろっているか確認します。実際の旅行プラン生成はまだ行いません。">
+      </div>
+      <Panel step="STEP 04" title="入力を確認する" description="経路検索・最適化に必要な条件がそろっているか確認します。実際の旅行プラン生成には別途計算が必要です。">
         <button type="button" className={primary} disabled={pending} onClick={checkDraft}>{pending ? "確認中..." : "旅行条件を確認"}</button>
         {errorMessage && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{errorMessage}</p>}
         {result && (
@@ -299,7 +300,8 @@ export function TripPlanner() {
             <p className="text-sm text-slate-600">候補：必須 {result.priority_counts.must}件 ／ 希望 {result.priority_counts.want}件 ／ 興味 {result.priority_counts.interested}件</p>
           </div>
         )}
-        <p className="mt-4 text-xs leading-relaxed text-slate-500">ここでは入力の確認のみを行います。候補の除外、経路検索、宿泊エリア推薦、実現可能性判定は未実装です。未保存の入力内容は再読み込みするとリセットされます。</p>
+        <p className="mt-4 text-xs leading-relaxed text-slate-500">入力確認だけでは旅程は生成されません。開発用の最適化が有効な場合、マイ旅行で保存後に計算できます。未保存の入力内容は再読み込みするとリセットされます。</p>
+        {process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION === "1" && <a href="#my-trips" className="mt-3 inline-block text-sm text-emerald-800 underline">マイ旅行で保存・最適化する</a>}
       </Panel>
     </div>
   );
