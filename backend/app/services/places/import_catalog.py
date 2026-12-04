@@ -1,0 +1,186 @@
+"""Convert reviewed regional POI exports into the existing local catalog format."""
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from app.domain.planning import Category
+from app.services.places.catalog import CatalogPlace, PlaceCatalog, Source
+
+MAX_INPUT_BYTES = 50_000_000
+MAX_OUTPUT_BYTES = 5_000_000
+MAX_RECORDS = 20_000
+
+
+def osm_category(tags: dict[str, Any]) -> Category | None:
+    if tags.get("amenity") in {"restaurant", "cafe", "fast_food", "food_court"}:
+        return "restaurant"
+    if tags.get("tourism") in {"museum", "gallery"}:
+        return "museum"
+    if tags.get("leisure") in {"park", "garden", "nature_reserve"}:
+        return "park"
+    if tags.get("tourism") in {"attraction", "viewpoint", "zoo", "aquarium"} or tags.get("historic"):
+        return "sightseeing"
+    if tags.get("shop") not in {None, "", "no", "vacant"}:
+        return "shopping"
+    return None
+
+
+def overture_category(properties: dict[str, Any]) -> Category | None:
+    labels = {properties.get("basic_category")}
+    taxonomy = properties.get("taxonomy")
+    if isinstance(taxonomy, dict):
+        labels.add(taxonomy.get("primary"))
+        hierarchy = taxonomy.get("hierarchy")
+        if isinstance(hierarchy, list):
+            labels.update(hierarchy)
+    # Pre-September 2026 releases can still contain categories.primary.
+    legacy = properties.get("categories")
+    if isinstance(legacy, dict):
+        labels.add(legacy.get("primary"))
+    if labels & {"restaurant", "casual_eatery", "cafe", "food_and_drink", "coffee_shop"}:
+        return "restaurant"
+    if labels & {"museum", "art_museum", "art_gallery"}:
+        return "museum"
+    if labels & {"park", "garden", "nature_reserve", "botanical_garden"}:
+        return "park"
+    if labels & {"tourist_attraction", "landmark", "historical_landmark", "zoo", "aquarium"}:
+        return "sightseeing"
+    if labels & {"shopping", "shopping_mall", "retail", "bookstore", "gift_shop"}:
+        return "shopping"
+    return None
+
+
+def convert(
+    source: Source,
+    document: dict[str, Any],
+    *,
+    dataset_version: str,
+    license_name: str,
+    region: str,
+) -> tuple[list[CatalogPlace], dict[str, int]]:
+    """Input is a preselected regional export, not an automatic license check."""
+    if not dataset_version.strip() or not license_name.strip() or not region.strip():
+        raise ValueError("dataset version, reviewed license and region are required")
+    if source == "overture" and document.get("type") != "FeatureCollection":
+        raise ValueError("Overture input must be a GeoJSON FeatureCollection")
+    rows = document.get("elements" if source == "osm" else "features")
+    if not isinstance(rows, list):
+        raise ValueError("input does not match the source export format")
+    accepted: list[CatalogPlace] = []
+    rejected: Counter[str] = Counter()
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            rejected["invalid"] += 1
+            continue
+        try:
+            if source == "osm":
+                tags = row.get("tags")
+                if not isinstance(tags, dict):
+                    rejected["no_tags"] += 1
+                    continue
+                name = tags.get("name:ja") or tags.get("name")
+                category = osm_category(tags)
+                kind = row.get("type")
+                source_id = row.get("id")
+                if kind not in {"node", "way", "relation"} or type(source_id) is not int:
+                    raise ValueError("invalid OSM identity")
+                identity = f"{kind}/{source_id}"
+                # Only nodes have actual point positions. Other objects need reviewed entrances.
+                if kind != "node":
+                    rejected["needs_routing_point"] += 1
+                    continue
+                latitude, longitude = row.get("lat"), row.get("lon")
+                opening_hours = tags.get("opening_hours")
+            else:
+                props = row.get("properties")
+                geometry = row.get("geometry")
+                if not isinstance(props, dict) or not isinstance(geometry, dict):
+                    raise ValueError("missing feature properties or geometry")
+                if props.get("operating_status") in {"permanently_closed", "temporarily_closed"}:
+                    rejected["closed"] += 1
+                    continue
+                names = props.get("names")
+                name = names.get("primary") if isinstance(names, dict) else None
+                category = overture_category(props)
+                identity = props.get("id") or row.get("id")
+                coords = geometry.get("coordinates")
+                if (
+                    geometry.get("type") != "Point"
+                    or not isinstance(coords, list)
+                    or len(coords) < 2
+                ):
+                    raise ValueError("expected point geometry")
+                longitude, latitude = coords[:2]
+                opening_hours = None
+            if not isinstance(name, str) or not name.strip():
+                rejected["unnamed"] += 1
+                continue
+            if category is None:
+                rejected["unsupported_category"] += 1
+                continue
+            place = CatalogPlace.model_validate(
+                {
+                    "source": source,
+                    "source_id": identity,
+                    "dataset_version": dataset_version,
+                    "license": license_name,
+                    "name": name,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "category": category,
+                    "region": region,
+                    "opening_hours": opening_hours,
+                }
+            )
+            if place.catalog_id in seen:
+                raise ValueError("duplicate source ID in regional export")
+        except (ValueError, TypeError):
+            rejected["invalid"] += 1
+            continue
+        seen.add(place.catalog_id)
+        accepted.append(place)
+        if len(accepted) > MAX_RECORDS:
+            raise ValueError("too many records for the local catalog")
+    PlaceCatalog(accepted)
+    return accepted, dict(rejected)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", choices=["osm", "overture"], required=True)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--dataset-version", required=True)
+    parser.add_argument("--reviewed-license", required=True)
+    parser.add_argument("--region", required=True)
+    args = parser.parse_args()
+    with args.input.open("rb") as stream:
+        raw = stream.read(MAX_INPUT_BYTES + 1)
+    if len(raw) > MAX_INPUT_BYTES:
+        parser.error("input exceeds local import size limit")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        parser.error("input must be a JSON object")
+    records, skipped = convert(
+        args.source,
+        data,
+        dataset_version=args.dataset_version,
+        license_name=args.reviewed_license,
+        region=args.region,
+    )
+    payload = json.dumps([item.model_dump(mode="json") for item in records], ensure_ascii=False)
+    encoded = payload.encode("utf-8")
+    if len(encoded) > MAX_OUTPUT_BYTES:
+        parser.error("output exceeds local catalog limit")
+    # Do not overwrite an existing reviewed dataset.
+    with args.output.open("xb") as stream:
+        stream.write(encoded)
+    print(json.dumps({"accepted": len(records), "skipped": skipped}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
