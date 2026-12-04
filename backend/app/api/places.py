@@ -176,7 +176,10 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
             return OpeningHoursResponse(
                 place=place, day=day, status="unknown", reason="unsupported_syntax"
             )
-        label = f"OSM opening_hours（記載値・未確認） / {record.catalog_id} / {record.dataset_version}"
+        label = (
+            "OSM opening_hours（記載値・未確認） / "
+            f"{record.catalog_id} / {record.dataset_version}"
+        )
         return OpeningHoursResponse(
             place=place,
             day=day,

@@ -79,7 +79,8 @@ def test_opening_hours_api_provenance_and_unknown() -> None:
     path = "/api/v1/places/opening-hours"
 
     def lookup(identity: int, day: date = MONDAY):
-        return client.get(path, params={"catalog_id": f"osm:node/{identity}", "day": day.isoformat()})
+        params = {"catalog_id": f"osm:node/{identity}", "day": day.isoformat()}
+        return client.get(path, params=params)
 
     response = lookup(1)
     assert response.status_code == 200
