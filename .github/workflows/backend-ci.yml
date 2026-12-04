@@ -3,10 +3,10 @@ name: Backend CI
 on:
   push:
     branches: [main, develop]
-    paths: ["backend/**", "compose.yaml", ".github/workflows/backend-ci.yml"]
+    paths: ["backend/**", "compose.yaml", ".env.example", ".github/workflows/backend-ci.yml"]
   pull_request:
     branches: [main, develop]
-    paths: ["backend/**", "compose.yaml", ".github/workflows/backend-ci.yml"]
+    paths: ["backend/**", "compose.yaml", ".env.example", ".github/workflows/backend-ci.yml"]
   workflow_dispatch:
 
 permissions:
@@ -32,5 +32,10 @@ jobs:
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy app
       - run: uv run --locked pytest
+      - name: Validate local Compose configuration
+        working-directory: .
+        run: |
+          docker compose --env-file .env.example config --quiet
+          docker compose --env-file .env.example --profile ai config --quiet
       - name: Build container and verify deployment contract
         run: sh scripts/container-smoke.sh
