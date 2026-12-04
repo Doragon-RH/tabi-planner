@@ -160,7 +160,9 @@ def solve_day_choices(
                 raise ValueError("duplicate daily endpoint choice")
             seen_endpoints.add(endpoint)
             if remaining_arcs <= 0:
-                return TripResult("no_solution_found", detail="Combined network arc budget exceeded")
+                return TripResult(
+                    "no_solution_found", detail="Combined network arc budget exceeded"
+                )
             try:
                 network = build_network(day, deadline=deadline, arc_limit=remaining_arcs)
             except RoutingUnavailable:
