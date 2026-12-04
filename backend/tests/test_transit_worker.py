@@ -46,7 +46,9 @@ def test_scheduled_draft_requires_no_static_matrix() -> None:
     assert result.detail == "Driving requires a static matrix provider"
 
 
-def test_public_transport_job_solves_with_otp_and_persists_verified_legs(tmp_path: Path) -> None:
+def test_public_transport_job_solves_with_otp_and_persists_verified_legs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pytest.importorskip("gurobipy")
     draft, windows = fixture()
     draft.transport = "public_transport"
@@ -136,6 +138,29 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(tmp_pat
     assert details.segments[0].depart_at == plan.travel_legs[0].depart_at + timedelta(minutes=5)
     assert SolveResult.model_validate_json(encode_result(result)) == result
     validate_result(draft, result)
+    # A forged route-detail window must not be persisted.
+    forged = result.model_copy(deep=True)
+    assert forged.plans[0].travel_legs is not None
+    first_leg = forged.plans[0].travel_legs[0]
+    assert first_leg.transit_details is not None
+    bad = first_leg.transit_details.segments[0].model_copy(
+        update={"arrive_at": first_leg.arrive_at + timedelta(minutes=1)}
+    )
+    first_leg.transit_details = first_leg.transit_details.model_copy(update={"segments": (bad,)})
+    with pytest.raises(ValueError, match="Transit segment"):
+        store.finish(claim, forged)
+
+    # When optional details exceed IPC budget, retain the checked aggregate result.
+    reduced = result.model_copy(deep=True)
+    assert reduced.plans[0].travel_legs is not None
+    for leg in reduced.plans[0].travel_legs:
+        leg.transit_details = None
+    monkeypatch.setattr(
+        "app.services.optimization.local_worker.MAX_RESULT_BYTES",
+        len(reduced.model_dump_json().encode("utf-8")),
+    )
+    assert SolveResult.model_validate_json(encode_result(result)) == reduced
+    assert plan.travel_legs[0].transit_details is not None
     store.finish(claim, result)
     assert store.get(owner, trip, job.id).result == result
     with pytest.raises(TimeoutError, match="verification deadline"):

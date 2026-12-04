@@ -63,9 +63,8 @@ def encode_result(result: SolveResult) -> bytes:
     payload = reduced.model_dump_json().encode("utf-8")
     if len(payload) <= MAX_RESULT_BYTES:
         return payload
-    return SolveResult(status="failed", detail="Result size limit exceeded").model_dump_json().encode(
-        "utf-8"
-    )
+    failure = SolveResult(status="failed", detail="Result size limit exceeded")
+    return failure.model_dump_json().encode("utf-8")
 
 
 def calculate(claim: Claim, sender: Connection) -> None:
