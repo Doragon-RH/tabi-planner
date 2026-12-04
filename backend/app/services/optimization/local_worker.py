@@ -1,6 +1,8 @@
 """Run a single development worker in a separate process from FastAPI."""
 
+import logging
 import os
+import sqlite3
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from time import monotonic, sleep
@@ -9,12 +11,17 @@ from app.core.config import Settings
 from app.domain.planning import Transport
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.draft_time_cell import DraftTimeCellSolver
-from app.services.optimization.jobs import JobConflict
+from app.services.optimization.jobs import JobConflict, QueueUnavailable
 from app.services.optimization.queue_contracts import Claim, WorkerQueue
 from app.services.optimization.runtime_queue import configured_optimization_jobs
 from app.services.routing.contracts import RoutingProvider, RoutingUnavailable
 from app.services.routing.osrm import OsrmProvider
 from app.services.routing.otp import OtpProvider
+
+
+logger = logging.getLogger(__name__)
+QUEUE_FAILURES = (QueueUnavailable, sqlite3.OperationalError)
+MAX_POLL_BACKOFF = 30
 
 
 def configured_worker_provider(transport: Transport | None) -> RoutingProvider:
@@ -79,6 +86,20 @@ def calculate(claim: Claim, sender: Connection) -> None:
         sender.send_bytes(encode_result(solve_claim(claim)))
 
 
+def publish_result(store: WorkerQueue, claim: Claim, result: SolveResult) -> None:
+    """Retry only publication, never calculation; the database still owns lease validity."""
+    for attempt in range(3):
+        try:
+            store.finish(claim, result)
+            return
+        except QUEUE_FAILURES:
+            if attempt == 2:
+                raise
+            # No job contents, credential-bearing exception or user identifiers in logs.
+            logger.warning("Optimization queue temporarily unavailable during publication")
+            sleep(2**attempt)
+
+
 def process_one(store: WorkerQueue) -> bool:
     claim = store.claim_next()
     if claim is None:
@@ -105,10 +126,11 @@ def process_one(store: WorkerQueue) -> bool:
                 child.kill()
                 child.join()
     try:
-        store.finish(claim, result)
+        publish_result(store, claim, result)
     except ValueError:
         try:
-            store.finish(claim, SolveResult(status="failed", detail="Invalid solver result"))
+            failure = SolveResult(status="failed", detail="Invalid solver result")
+            publish_result(store, claim, failure)
         except JobConflict:
             pass
     except JobConflict:
@@ -116,13 +138,35 @@ def process_one(store: WorkerQueue) -> bool:
     return True
 
 
+def run_worker(store: WorkerQueue) -> None:
+    """Recover polling after a queue outage without replaying an ambiguous claim or finish."""
+    delay = 1
+    unavailable = False
+    while True:
+        try:
+            processed = process_one(store)
+        except (QueueUnavailable, sqlite3.OperationalError, JobConflict):
+            # A lost commit acknowledgement can leave an active lease. Do not
+            # requeue that job; normal lease expiry handles abandoned claims.
+            logger.warning("Optimization queue unavailable; retrying in %d seconds", delay)
+            unavailable = True
+            sleep(delay)
+            delay = min(delay * 2, MAX_POLL_BACKOFF)
+            continue
+        if unavailable:
+            logger.info("Optimization queue polling recovered")
+            unavailable = False
+        delay = 1
+        if not processed:
+            sleep(1)
+
+
 def main() -> None:
     store = configured_optimization_jobs(Settings.from_env().app_env)
     if store is None:
         raise SystemExit("Configure a local SQLite or PostgreSQL optimization queue")
-    while True:
-        if not process_one(store):
-            sleep(1)
+    logging.basicConfig(level=logging.INFO)
+    run_worker(store)
 
 
 if __name__ == "__main__":
