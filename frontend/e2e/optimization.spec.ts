@@ -1,0 +1,116 @@
+import { expect, test } from "@playwright/test";
+
+const owner = "11111111-1111-4111-8111-111111111111";
+const tripId = "22222222-2222-4222-8222-222222222222";
+const jobId = "33333333-3333-4333-8333-333333333333";
+const date = "2027-04-01";
+const names = ["昼食店", "観光施設", "夕食店", "任意施設"];
+const roles = ["lunch", "sightseeing", "dinner", "sightseeing"];
+const candidates = names.map((name, i) => ({
+  id: "44444444-4444-4444-8444-" + String(i + 1).padStart(12, "0"),
+  location: { name, latitude: 35 + i * 0.01, longitude: 135, catalog_id: null },
+  category: i === 0 || i === 2 ? "restaurant" : "sightseeing",
+  priority: i === 1 ? "must" : "interested",
+  dwell_minutes: 30, added_via: "manual",
+}));
+const depot = { name: "出発地点", latitude: 35, longitude: 135, catalog_id: null };
+const draft = {
+  title: "検証用旅行", region: "検証地域", interests: "", date_start: date, date_end: date,
+  transport: "car", start_location: depot, end_location: depot, meal_suggestions: false,
+  days: [{ date, activity_start: "09:00", activity_end: "20:00", max_travel_minutes: null, overnight: null }],
+  candidates,
+};
+const trip = { id: tripId, owner_id: owner, revision: 1, draft };
+const queued = { id: jobId, trip_id: tripId, revision: 1, state: "queued", result: null };
+const completed = {
+  ...queued, state: "completed",
+  result: { status: "feasible", plans: [{
+    visits: candidates.slice(0, 3).map((c, i) => ({
+      candidate_id: c.id, day: date, arrival: ["11:00", "14:00", "18:00"][i],
+      departure: ["11:30", "14:30", "18:30"][i],
+    })),
+    excluded: [{ candidate_id: candidates[3].id, reason: null }],
+  }], detail: null },
+};
+const cors = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-allow-headers": "*",
+};
+
+test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
+
+test("saved trip can generate and recover a plan without showing stale results", async ({ page }) => {
+  // Browser/API contract test only; no real Auth service, database, route engine or solver.
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const expiry = Math.floor(Date.now() / 1000) + 3600;
+  const user = {
+    id: owner, aud: "authenticated", role: "authenticated", email: "fixture@example.test",
+    app_metadata: { provider: "email", providers: ["email"] }, user_metadata: {},
+    created_at: new Date().toISOString(),
+  };
+  const token = encode({ alg: "HS256", typ: "JWT" }) + "." +
+    encode({ sub: owner, exp: expiry, aud: "authenticated", role: "authenticated" }) + ".fixture";
+  await page.route("https://auth.fixture.example/auth/v1/**", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (route.request().url().includes("/token")) return route.fulfill({ headers: cors, json: {
+      access_token: token, refresh_token: "fixture-refresh", expires_in: 3600,
+      expires_at: expiry, token_type: "bearer", user,
+    } });
+    if (route.request().url().endsWith("/user")) return route.fulfill({ headers: cors, json: user });
+    return route.fulfill({ status: 404, headers: cors, json: {} });
+  });
+  let submitted = false;
+  let polls = 0;
+  await page.route("**/api/v1/trips**", async (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    expect(req.headers().authorization).toBe("Bearer " + token);
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/optimization-jobs")) {
+      if (req.method() === "POST") {
+        const body = req.postDataJSON();
+        expect(body.revision).toBe(1);
+        expect(body.requested_plans).toBe(1);
+        expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(roles);
+        expect(body.windows[0].score).toBe(0);
+        expect(body.windows[1].score).toBe(8);
+        submitted = true;
+        return route.fulfill({ status: 202, headers: cors, json: queued });
+      }
+      return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...queued, state: "running" } : completed) });
+    }
+    if (path === "/api/v1/trips/" + tripId) return route.fulfill({ headers: cors, json: trip });
+    return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision: 1, title: draft.title }] });
+  });
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto("/");
+  await page.getByLabel("メールアドレス").fill(user.email);
+  await page.getByLabel("パスワード").fill("fixture-password");
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  const openSaved = async () => {
+    await page.getByRole("button", { name: "保存済み旅行を取得" }).click();
+    await page.getByRole("button", { name: "読み込み", exact: true }).click();
+    await page.getByRole("button", { name: "この旅行を開く" }).click();
+  };
+  await openSaved();
+  const section = page.getByRole("region", { name: "旅程の計算" });
+  for (let i = 0; i < names.length; i++) {
+    const group = section.getByRole("group", { name: names[i], exact: true });
+    await group.getByLabel("活動の役割").selectOption(roles[i]);
+    await group.getByLabel("営業開始").fill("09:00");
+    await group.getByLabel("営業終了").fill("20:00");
+    await group.getByLabel("営業時間の確認元").fill("fixture");
+    if (roles[i] === "sightseeing") await group.getByLabel("評価スコア").fill("8");
+  }
+  await section.getByRole("button", { name: "最適化を開始" }).click();
+  await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
+  await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+  await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
+  await page.getByLabel("候補地", { exact: true }).first().fill("変更後の候補");
+  await expect(page.getByText("旅行条件が変更されたため、以前の計算結果は表示しません。再保存してください。")).toBeVisible();
+  await expect(section).toHaveCount(0);
+  await openSaved();
+  await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
+  await expect(section.getByRole("heading", { name: "旅行プラン", exact: true })).toBeVisible();
+});
