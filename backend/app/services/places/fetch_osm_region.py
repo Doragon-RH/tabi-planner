@@ -30,9 +30,7 @@ def build_query(south: float, west: float, north: float, east: float) -> str:
         '["shop"]',
     )
     lines = [
-        f'node["{name_key}"]{tags}{box};'
-        for name_key in ("name", "name:ja")
-        for tags in filters
+        f'node["{name_key}"]{tags}{box};' for name_key in ("name", "name:ja") for tags in filters
     ]
     return "[out:json][timeout:20];(" + "".join(lines) + ");out body;"
 
