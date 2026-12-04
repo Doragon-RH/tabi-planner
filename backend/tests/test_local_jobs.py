@@ -167,7 +167,11 @@ def test_authenticated_job_api(tmp_path: Path, grant_mode: str) -> None:
             ),
         )
 
-    app.include_router(create_trips_router(lambda: (auth, trips), jobs=jobs, grant_source=grants))
+    app.include_router(
+        create_trips_router(
+            lambda: (auth, trips), jobs=jobs, grant_source=None if grant_mode == "none" else grants
+        )
+    )
     with TestClient(app) as api:
         path = f"/api/v1/trips/{trip}/optimization-jobs"
         payload = request.model_dump(mode="json")
@@ -180,6 +184,10 @@ def test_authenticated_job_api(tmp_path: Path, grant_mode: str) -> None:
         assert api.get(access_path, headers=stranger).status_code == 404
         assert api.get(access_path, headers=token).json()["max_plans"] == (
             3 if grant_mode == "paid" else 1
+        )
+        assert (
+            api.post(path, headers=token, json={**payload, "authorized_max_plans": 3}).status_code
+            == 422
         )
         if grant_mode == "paid":
             payload["requested_plans"] = 2

@@ -150,8 +150,11 @@ def create_trips_router(
 
         def entitlement(owner_id: UUID, trip_id: UUID) -> PlanEntitlement:
             # A missing provider grants no paid access. No user metadata or request flags are trusted.
-            grants = grant_source(owner_id, trip_id) if grant_source is not None else ()
-            return resolve_entitlement(owner_id, trip_id, grants, now=datetime.now(UTC))
+            try:
+                grants = grant_source(owner_id, trip_id) if grant_source is not None else ()
+                return resolve_entitlement(owner_id, trip_id, grants, now=datetime.now(UTC))
+            except Exception as exc:
+                raise HTTPException(503, "Plan entitlement unavailable") from exc
 
         @router.get("/trips/{trip_id}/optimization-entitlement")
         def optimization_entitlement(trip_id: UUID, session: Session) -> PlanEntitlement:
