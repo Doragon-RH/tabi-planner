@@ -13,13 +13,25 @@ from app.services.optimization.jobs import JobConflict, JobNotFound
 from app.services.optimization.queue_contracts import (
     JOB_RETENTION_SECONDS,
     LEASE_SECONDS,
-    RATE_WINDOW_SECONDS as RATE_WINDOW_SECONDS,
-    ActivityEvidence as ActivityEvidence,
-    Claim as Claim,
-    JobRequest as JobRequest,
-    JobView as JobView,
-    checked_request as checked_request,
     validate_job_result,
+)
+from app.services.optimization.queue_contracts import (
+    RATE_WINDOW_SECONDS as RATE_WINDOW_SECONDS,
+)
+from app.services.optimization.queue_contracts import (
+    ActivityEvidence as ActivityEvidence,
+)
+from app.services.optimization.queue_contracts import (
+    Claim as Claim,
+)
+from app.services.optimization.queue_contracts import (
+    JobRequest as JobRequest,
+)
+from app.services.optimization.queue_contracts import (
+    JobView as JobView,
+)
+from app.services.optimization.queue_contracts import (
+    checked_request as checked_request,
 )
 
 
