@@ -15,7 +15,7 @@ from app.domain.planning import Location, Transport, TravelDay, TripDraft, Visit
 from app.services.auth.supabase import InvalidCredentials, SupabaseAuth
 from app.services.billing.entitlements import PaidGrant
 from app.services.optimization.contracts import SolveResult
-from app.services.optimization.jobs import JobConflict, JobNotFound
+from app.services.optimization.jobs import JobConflict, JobNotFound, QueueUnavailable
 from app.services.optimization.local_jobs import (
     JOB_RETENTION_SECONDS,
     LEASE_SECONDS,
@@ -471,3 +471,49 @@ def test_finish_at_exact_lease_expiry_cannot_publish_even_without_prior_poll(
     with pytest.raises(JobConflict, match="lease"):
         store.finish(claim, SolveResult(status="infeasible"))
     store.finish(next_claim, SolveResult(status="infeasible"))
+
+
+def test_queue_failure_is_not_reported_as_missing_or_invalid_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, trip = uuid4(), uuid4()
+    draft, request = fixture()
+    jobs = LocalJobStore(tmp_path / "jobs.sqlite")
+    job = jobs.submit(owner, trip, draft, request)
+
+    def verify(url: str, headers: dict[str, str], timeout: float) -> dict[str, Any]:
+        return {"id": str(owner), "role": "authenticated", "is_anonymous": False}
+
+    def rows(
+        method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": str(trip),
+                "owner_id": str(owner),
+                "revision": 1,
+                "draft": draft.model_dump(mode="json"),
+            }
+        ]
+
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise QueueUnavailable("internal fixture detail")
+
+    for method in ("submit", "for_revision", "get", "cancel"):
+        monkeypatch.setattr(jobs, method, unavailable)
+    auth = SupabaseAuth("https://fixture.example", "sb_publishable_test", getter=verify)
+    trips = TripStore("https://fixture.example", "sb_publishable_test", request=rows)
+    app = FastAPI()
+    app.include_router(create_trips_router(lambda: (auth, trips), jobs=jobs))
+    base = f"/api/v1/trips/{trip}/optimization-jobs"
+    headers = {"Authorization": "Bearer owner"}
+    with TestClient(app) as client:
+        responses = [
+            client.post(base, headers=headers, json=request.model_dump(mode="json")),
+            client.get(base, headers=headers),
+            client.get(f"{base}/{job.id}", headers=headers),
+            client.delete(f"{base}/{job.id}", headers=headers),
+        ]
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Optimization queue unavailable"

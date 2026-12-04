@@ -35,3 +35,10 @@ SQLite のローカル専用ジョブキューと別プロセスのワーカー�
 ## 共有キューへの接続境界
 
 queue_contracts.py にJobRequest/JobView/Claim、JobQueue/WorkerQueue、正規化入力・保存済み入力に対する結果検証を分離した。既存SQLite・API・別プロセスワーカーはこの契約を使い続ける。SQLiteでも完了時に期限切れleaseを保守処理し、他のポーリングがなかった場合でも120秒の境界以降に古いワーカーの結果を保存しない。PostgreSQLアダプターと本番API接続はまだ行っていない。
+
+
+## 共有PostgreSQLアダプター（ドライバー未接続）
+
+postgres_jobs.py は共有schema draftに対するJobQueue実装。DBドライバー依存を持たず、信頼済みトランザクションとパラメータバインドを提供するQuerySessionを注入する。SQLに利用者の入力値を連結しない。DBから返された所有者・旅行・revision・要求案数と正規化入力を検証し、APIの検証済み下書きとDB内のスナップショットが異なる場合は投入トランザクションごとロールバックする。結果はDBのleaseと保存済み入力に対して検証し、取消・削除・失効済みの処理は完了を拒否する。旅行削除はDBのFK cascadeを前提とし、アダプターは残存の有無を確認する。キューDB障害はAPIで詳細を伏せた503として扱う。
+
+単体試験は注入した模擬トランザクションでパラメータ・commit/rollback・所有者照合・lease拒否を確認する。実PostgreSQLへのPythonドライバー接続、依存ロック、専用接続ロールの認証情報、TLS、接続/文/ロックタイムアウト、正式migration、実DBでのAPI/worker統合試験は未完了。既存create_appとlocal_workerの起動設定は変更しない。共有キューを本番で有効化しない。実装の次段階でSupabaseの接続方式に応じたドライバー設定（transaction poolerのprepared statement制限など）を確認する。

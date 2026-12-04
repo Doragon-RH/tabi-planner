@@ -25,7 +25,7 @@ from app.services.billing.entitlements import (
     authorize_plan_count,
     resolve_entitlement,
 )
-from app.services.optimization.jobs import JobConflict, JobNotFound
+from app.services.optimization.jobs import JobConflict, JobNotFound, QueueUnavailable
 from app.services.optimization.queue_contracts import JobQueue, JobRequest, JobView
 from app.services.persistence.trips import (
     StorageUnavailable,
@@ -144,7 +144,7 @@ def create_trips_router(
         if jobs is not None:
             try:
                 jobs.purge_trip(user.id, trip_id)
-            except sqlite3.Error as exc:
+            except (sqlite3.Error, QueueUnavailable) as exc:
                 # The remote delete has already succeeded; do not report full cleanup success.
                 raise HTTPException(503, "Trip deleted; local job cleanup failed") from exc
         return Response(status_code=204)
@@ -154,6 +154,9 @@ def create_trips_router(
 
         def saved_trip(trip_id: UUID, session: Session) -> StoredTrip:
             return read(trip_id, session)
+
+        def queue_unavailable() -> HTTPException:
+            return HTTPException(503, "Optimization queue unavailable")
 
         def entitlement(owner_id: UUID, trip_id: UUID) -> PlanEntitlement:
             # No provider means free access. Never trust user metadata or request flags.
@@ -189,11 +192,18 @@ def create_trips_router(
                 raise HTTPException(409, str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            except (sqlite3.Error, QueueUnavailable) as exc:
+                raise queue_unavailable() from exc
 
         @router.get("/trips/{trip_id}/optimization-jobs", response_model=JobView | None)
         def current_job(trip_id: UUID, session: Session) -> JobView | None:
             trip = saved_trip(trip_id, session)
-            return queue.for_revision(session[0].id, trip_id, trip.revision)
+            try:
+                return queue.for_revision(session[0].id, trip_id, trip.revision)
+            except (sqlite3.Error, QueueUnavailable) as exc:
+                raise queue_unavailable() from exc
+            except JobConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
 
         @router.get("/trips/{trip_id}/optimization-jobs/{job_id}", response_model=JobView)
         def get_job(trip_id: UUID, job_id: UUID, session: Session) -> JobView:
@@ -202,6 +212,10 @@ def create_trips_router(
                 job = queue.get(session[0].id, trip_id, job_id)
             except JobNotFound as exc:
                 raise HTTPException(404, "Job not found") from exc
+            except (sqlite3.Error, QueueUnavailable) as exc:
+                raise queue_unavailable() from exc
+            except JobConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
             if job.revision != trip.revision:
                 raise HTTPException(409, "Trip revision changed")
             return job
@@ -211,6 +225,8 @@ def create_trips_router(
             saved_trip(trip_id, session)
             try:
                 return queue.cancel(session[0].id, trip_id, job_id)
+            except (sqlite3.Error, QueueUnavailable) as exc:
+                raise queue_unavailable() from exc
             except JobNotFound as exc:
                 raise HTTPException(404, "Job not found") from exc
             except JobConflict as exc:
