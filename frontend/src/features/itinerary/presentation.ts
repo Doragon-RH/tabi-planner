@@ -67,7 +67,7 @@ export function presentPlan(plan: Plan, candidates: Candidate[]) {
 }
 
 export const resultMessages = {
-  infeasible: "指定条件で実行可能な旅程がないことが確認されました。条件を変更してください。",
+  infeasible: "入力した条件と計算モデルの範囲では実行可能な旅程がないことが確認されました。条件を変更してください。",
   no_solution_found: "計算で実行可能な旅程を見つけられませんでした。実行不可能と確定したわけではありません。",
   failed: "計算処理に失敗しました。時間をおいて再試行してください。",
 } as const;

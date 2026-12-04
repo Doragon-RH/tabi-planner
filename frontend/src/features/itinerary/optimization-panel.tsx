@@ -1,0 +1,150 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { getOptimizationJob, startOptimizationJob, cancelOptimizationJob } from "@/lib/api";
+import { browserAuth } from "@/lib/supabase";
+import type { TripDraft } from "../planning/types";
+import { ItineraryComparison } from "./itinerary-comparison";
+import { activeJob, buildEvidence, checkedJob, initialEvidence, type EvidenceInput, type JobView } from "./job-input";
+
+const field = "w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm";
+const button = "rounded-lg border border-emerald-800 px-3 py-2 text-sm font-medium disabled:opacity-50";
+const labels = { queued: "計算待ち", running: "計算中", completed: "計算完了", failed: "計算失敗", cancelled: "取消済み" };
+
+async function tokenFor(ownerId: string) {
+  const { data, error } = await browserAuth().auth.getSession();
+  if (error || !data.session || data.session.user.id !== ownerId) throw new Error("再度ログインしてください。");
+  return data.session.access_token;
+}
+
+export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
+  draft: TripDraft; tripId: string; revision: number; ownerId: string;
+}) {
+  const [inputs, setInputs] = useState<Record<string, EvidenceInput>>(() =>
+    Object.fromEntries(draft.candidates.map((c) => [c.id, initialEvidence(c)])));
+  const [job, setJob] = useState<JobView | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  const action = useRef(false);
+  const epoch = useRef(0);
+  const current = { tripId, revision };
+  const eligible = draft.days.length === 1 && draft.transport === "car" &&
+    !draft.meal_suggestions && draft.candidates.length > 0;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const version = { tripId, revision };
+    async function refresh() {
+      if (controller.signal.aborted) return;
+      const started = epoch.current;
+      if (action.current) {
+        timer = setTimeout(refresh, 2000);
+        return;
+      }
+      try {
+        const token = await tokenFor(ownerId);
+        const value = await getOptimizationJob(token, tripId, controller.signal);
+        if (controller.signal.aborted || started !== epoch.current) return;
+        const next = value === null ? null : checkedJob(value, version);
+        setJob(next);
+        setLoaded(true);
+        setError("");
+        if (activeJob(next)) timer = setTimeout(refresh, 2000);
+      } catch (err) {
+        if (!controller.signal.aborted && started === epoch.current) {
+          setLoaded(false);
+          setError(err instanceof Error ? err.message : "計算状態の取得に失敗しました。");
+        }
+      }
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [tripId, revision, ownerId, reload]);
+
+  function edit(id: string, patch: Partial<EvidenceInput>) {
+    setInputs((previous) => ({ ...previous, [id]: { ...previous[id], ...patch } }));
+  }
+
+  async function operate(run: () => Promise<JobView>) {
+    if (action.current) return;
+    action.current = true;
+    epoch.current++;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await run();
+      setJob(value);
+      setReload((previous) => previous + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "計算操作に失敗しました。");
+      // A lost POST response can still have created a job. Recover instead of retrying blindly.
+      setLoaded(false);
+    } finally {
+      action.current = false;
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!eligible || !loaded || job || action.current) return;
+    let windows;
+    try {
+      windows = buildEvidence(draft.candidates, draft.days[0].date, inputs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "入力を確認してください。");
+      return;
+    }
+    void operate(async () => checkedJob(
+      await startOptimizationJob(await tokenFor(ownerId), tripId, revision, windows), current
+    ));
+  }
+
+  function cancel() {
+    if (!job || !activeJob(job)) return;
+    const jobId = job.id;
+    void operate(async () => checkedJob(
+      await cancelOptimizationJob(await tokenFor(ownerId), tripId, jobId), current, jobId
+    ));
+  }
+
+  return (
+    <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
+      <h3 className="font-bold">旅程を計算する（開発用）</h3>
+      <p className="text-xs text-slate-600">保存済みの条件で単日・自動車・1案を計算します。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
+      {!eligible && <p className="text-sm text-amber-900">単日・自動車・食事自動提案なしの条件と訪問候補を設定し、保存してください。</p>}
+      {!loaded && !error && <p role="status">計算状態を確認中…</p>}
+      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+      <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
+      {eligible && loaded && !job && <form onSubmit={submit} className="space-y-3">
+        <p className="text-xs text-slate-600">各候補につき1つの営業時間・役割を指定します。昼食と夕食を各1回選ぶ制約があります。評価スコアは0〜100で指定し、食事は0です。</p>
+        {draft.candidates.map((candidate) => {
+          const value = inputs[candidate.id];
+          const meal = value.kind === "lunch" || value.kind === "dinner";
+          return <fieldset key={candidate.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-semibold">{candidate.location.name}</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs">活動の役割<select className={field} required value={value.kind} onChange={(e) => edit(candidate.id, { kind: e.target.value as EvidenceInput["kind"] })}>
+                <option value="">選択してください</option><option value="sightseeing">観光</option><option value="lunch">昼食</option><option value="dinner">夕食</option><option value="cafe">喫茶・食べ歩き</option>
+              </select></label>
+              <label className="text-xs">評価スコア<input className={field} type="number" min={0} max={100} step="any" required={!meal} disabled={meal} value={meal ? "0" : value.score} onChange={(e) => edit(candidate.id, { score: e.target.value })}/></label>
+              <label className="text-xs">営業開始<input className={field} type="time" required value={value.opens} onChange={(e) => edit(candidate.id, { opens: e.target.value })}/></label>
+              <label className="text-xs">営業終了<input className={field} type="text" inputMode="numeric" placeholder="18:00（24:00も可）" pattern="[0-9]{2}:[0-9]{2}" required value={value.closes} onChange={(e) => edit(candidate.id, { closes: e.target.value })}/></label>
+              <label className="text-xs sm:col-span-2">営業時間の確認元<input className={field} required maxLength={500} value={value.source} onChange={(e) => edit(candidate.id, { source: e.target.value })} placeholder="公式サイト・電話など"/></label>
+            </div>
+          </fieldset>;
+        })}
+        <button type="submit" className={button + " bg-emerald-800 text-white"} disabled={busy}>最適化を開始</button>
+      </form>}
+      {loaded && job && <div className="space-y-3">
+        <p role="status" className="text-sm font-medium">{labels[job.state]}</p>
+        {activeJob(job) && <button type="button" className={button} disabled={busy} onClick={cancel}>計算を取り消す</button>}
+        {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
+        {!activeJob(job) && <p className="text-xs text-slate-600">再計画する場合は条件を見直し、旅行を再保存してください。同じ保存版の計算は重複実行しません。</p>}
+      </div>}
+    </section>
+  );
+}
