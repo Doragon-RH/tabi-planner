@@ -158,6 +158,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
       <p className="text-xs text-slate-600">保存済みの条件で選択した移動手段の旅程を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
       {draft.transport === "public_transport" && <p className="text-sm text-amber-900">公共交通（時刻表・開発検証用）：設定済みのOTPと運行日データが必要です。待ち時間を含めて計算します。データ不足や計算上限によって旅程が得られない場合があります。経路データに含まれる場合は駅・停留所名と乗換区間を表示します。</p>}
       {!eligible && <p className="text-sm text-amber-900">移動手段と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
+      <p className="text-xs text-slate-600">開発用の計算結果は開始依頼から7日間を目安に保持します。期限後は再計算が必要です。</p>
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
@@ -205,7 +206,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
           <p className="text-sm">取得したプラン：{job.result.plans.length} / {job.requested_plans}案</p>}
         {activeJob(job) && <button type="button" className={button} disabled={busy} onClick={cancel}>計算を取り消す</button>}
         {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} travelDays={draft.days} transport={draft.transport} startLocation={draft.start_location} endLocation={draft.end_location} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
-        {!activeJob(job) && <p className="text-xs text-slate-600">再計画する場合は条件を見直し、旅行を再保存してください。同じ保存版の計算は重複実行しません。</p>}
+        {!activeJob(job) && <p className="text-xs text-slate-600">再計画する場合は条件を見直し、旅行を再保存してください。保持期間内は同じ保存版の計算を重複実行しません。</p>}
       </div>}
     </section>
   );

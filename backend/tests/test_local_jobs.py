@@ -1,3 +1,5 @@
+import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,9 +16,15 @@ from app.services.auth.supabase import InvalidCredentials, SupabaseAuth
 from app.services.billing.entitlements import PaidGrant
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.jobs import JobConflict, JobNotFound
-from app.services.optimization.local_jobs import ActivityEvidence, JobRequest, LocalJobStore
+from app.services.optimization.local_jobs import (
+    JOB_RETENTION_SECONDS,
+    RATE_WINDOW_SECONDS,
+    ActivityEvidence,
+    JobRequest,
+    LocalJobStore,
+)
 from app.services.optimization.local_worker import process_one
-from app.services.persistence.trips import TripStore
+from app.services.persistence.trips import StorageUnavailable, TripStore
 
 DAY = date(2027, 4, 1)
 
@@ -280,3 +288,149 @@ def test_older_unsubmitted_revision_cannot_replace_newer_job(tmp_path: Path) -> 
     with pytest.raises(JobConflict, match="newer revision"):
         store.submit(owner, trip, draft, request)
     assert store.get(owner, trip, new.id).state == "queued"
+
+
+def test_expiration_reclaims_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 2_000_000.0
+    monkeypatch.setattr("app.services.optimization.local_jobs.time", lambda: now)
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    draft, request = fixture()
+    owner, trip = uuid4(), uuid4()
+    first = store.submit(owner, trip, draft, request)
+    claim = store.claim_next()
+    assert claim is not None
+    store.finish(claim, SolveResult(status="infeasible"))
+    now += JOB_RETENTION_SECONDS - 1
+    assert store.get(owner, trip, first.id).result is not None
+    now += 1
+    assert store.for_revision(owner, trip, 1) is None
+    with pytest.raises(JobNotFound):
+        store.get(owner, trip, first.id)
+    replacement = store.submit(owner, trip, draft, request)
+    assert replacement.id != first.id
+    now += JOB_RETENTION_SECONDS
+    assert store.claim_next() is None
+    assert store.for_revision(owner, trip, 1) is None
+
+
+def test_trip_purge_scrubs_payload_and_preserves_fence_and_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 2_000_000.0
+    monkeypatch.setattr("app.services.optimization.local_jobs.time", lambda: now)
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    draft, request = fixture()
+    owner, other, trip = uuid4(), uuid4(), uuid4()
+    job = store.submit(owner, trip, draft, request)
+    claim = store.claim_next()
+    assert claim is not None
+    unrelated = store.submit(other, trip, draft, request)
+    store.purge_trip(owner, trip)
+    assert store.for_revision(owner, trip, 1) is None
+    with pytest.raises(JobNotFound):
+        store.get(owner, trip, job.id)
+    with pytest.raises(JobConflict, match="deleted"):
+        store.submit(owner, trip, draft, request)
+    assert store.get(other, trip, unrelated.id) == unrelated
+    with closing(sqlite3.connect(store.path)) as db:
+        row = db.execute(
+            "SELECT draft,request,result,state,lease FROM jobs WHERE id=?", (str(job.id),)
+        ).fetchone()
+        assert row == ("", "", None, "cancelled", str(claim.lease))
+    assert store.claim_next() is None
+    store.finish(claim, SolveResult(status="infeasible"))
+    next_claim = store.claim_next()
+    assert next_claim is not None and next_claim.id == unrelated.id
+    store.finish(next_claim, SolveResult(status="infeasible"))
+    for _ in range(9):
+        next_trip = uuid4()
+        store.submit(owner, next_trip, draft, request)
+        store.purge_trip(owner, next_trip)
+    with pytest.raises(JobConflict, match="queue limit"):
+        store.submit(owner, uuid4(), draft, request)
+    now += RATE_WINDOW_SECONDS + 1
+    assert store.submit(owner, uuid4(), draft, request).state == "queued"
+    with closing(sqlite3.connect(store.path)) as db:
+        assert db.execute("SELECT count(*) FROM jobs WHERE request=''").fetchone()[0] == 0
+
+
+def test_purge_fences_race_even_without_existing_job(tmp_path: Path) -> None:
+    store = LocalJobStore(tmp_path / "jobs.sqlite")
+    owner, trip = uuid4(), uuid4()
+    draft, request = fixture()
+    store.purge_trip(owner, trip)
+    with pytest.raises(JobConflict, match="deleted"):
+        LocalJobStore(store.path).submit(owner, trip, draft, request)
+
+
+@pytest.mark.parametrize("mode", ["success", "conflict", "unavailable", "cleanup_failure"])
+def test_authenticated_trip_delete_coordinates_job_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    owner, other, trip = uuid4(), uuid4(), uuid4()
+    draft, request = fixture()
+    jobs = LocalJobStore(tmp_path / "jobs.sqlite")
+    job = jobs.submit(owner, trip, draft, request)
+    deleted = False
+
+    def verify(url: str, headers: dict[str, str], timeout: float) -> dict[str, Any]:
+        identity = owner if headers["Authorization"] == "Bearer owner" else other
+        return {"id": str(identity), "role": "authenticated", "is_anonymous": False}
+
+    def rows(
+        method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None
+    ) -> list[dict[str, Any]]:
+        nonlocal deleted
+        filters = parse_qs(urlsplit(url).query)
+        if (
+            deleted
+            or headers["Authorization"] != "Bearer owner"
+            or filters["id"] != [f"eq.{trip}"]
+            or filters["owner_id"] != [f"eq.{owner}"]
+        ):
+            return []
+        if method == "DELETE":
+            if mode == "unavailable":
+                raise StorageUnavailable("fixture")
+            if mode == "conflict" or filters["revision"] != ["eq.1"]:
+                return []
+            deleted = True
+        return [
+            {
+                "id": str(trip),
+                "owner_id": str(owner),
+                "revision": 1,
+                "draft": draft.model_dump(mode="json"),
+            }
+        ]
+
+    if mode == "cleanup_failure":
+
+        def unavailable(*_: object) -> None:
+            raise sqlite3.OperationalError("fixture")
+
+        monkeypatch.setattr(jobs, "purge_trip", unavailable)
+    auth = SupabaseAuth("https://fixture.example", "sb_publishable_test", getter=verify)
+    trips = TripStore("https://fixture.example", "sb_publishable_test", request=rows)
+    app = FastAPI()
+    app.include_router(create_trips_router(lambda: (auth, trips), jobs=jobs))
+    path = f"/api/v1/trips/{trip}"
+    token = {"Authorization": "Bearer owner"}
+    with TestClient(app) as client:
+        assert client.delete(path, params={"revision": 1}).status_code == 401
+        stranger = {"Authorization": "Bearer other"}
+        assert client.delete(path, headers=stranger, params={"revision": 1}).status_code == 409
+        assert jobs.get(owner, trip, job.id) == job
+        response = client.delete(path, headers=token, params={"revision": 1})
+        expected = {"success": 204, "conflict": 409, "unavailable": 503, "cleanup_failure": 503}
+        assert response.status_code == expected[mode]
+        if mode == "success":
+            assert deleted
+            assert jobs.for_revision(owner, trip, 1) is None
+            assert client.get(path + "/optimization-jobs", headers=token).status_code == 404
+        else:
+            assert jobs.get(owner, trip, job.id) == job
+            assert deleted == (mode == "cleanup_failure")
+            if mode == "cleanup_failure":
+                assert response.json()["detail"] == "Trip deleted; local job cleanup failed"
+                assert client.get(path, headers=token).status_code == 404
