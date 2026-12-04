@@ -25,8 +25,8 @@ def check(response: httpx.Response, status: int | tuple[int, ...], label: str) -
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("Pass a local Supabase status JSON file")
+    if len(sys.argv) not in {2, 3} or (len(sys.argv) == 3 and sys.argv[2] != "--solver-fixture"):
+        raise SystemExit("Pass a local Supabase status JSON file [--solver-fixture]")
     status = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     env = status.get("env", status)
     url = env["API_URL"].rstrip("/")
@@ -128,6 +128,10 @@ def main() -> None:
                 check(api.get(path, headers=h1), 404, "deleted trip is absent")
 
             exercise_queue(env["DB_URL"], h1, h2, one["id"])
+            if len(sys.argv) == 3:
+                from scripts.queue_solver_integration import exercise_solver
+
+                exercise_solver(env["DB_URL"], h1, one["id"])
 
             logout = http.post("/auth/v1/logout?scope=local", headers={"apikey": publishable, **h1})
             check(logout, (200, 204), "logout")
