@@ -273,9 +273,7 @@ def matches_bus(
         boarded = False
         for call in schedule.calls:
             name = stops[call.stop_id].name
-            if (
-                boarded and call.dropoff and name == segment.destination and call.arrival == arrived
-            ):
+            if boarded and call.dropoff and name == segment.destination and call.arrival == arrived:
                 return True
             if call.pickup and name == segment.origin and call.departure == departed:
                 boarded = True
