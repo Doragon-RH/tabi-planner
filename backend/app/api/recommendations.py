@@ -47,7 +47,12 @@ def configured_recommender() -> OllamaRecommender:
         raise HTTPException(503, "Recommendations are not enabled for public use")
     url = os.environ.get("OLLAMA_BASE_URL", "")
     model = os.environ.get("OLLAMA_MODEL", "")
+    mode = os.environ.get("OLLAMA_SELECTION_MODE", "catalog_id")
     try:
+        if mode == "short_code":
+            return OllamaRecommender(url, model, selection_mode="short_code")
+        if mode != "catalog_id":
+            raise ValueError("Invalid recommendation selection mode")
         return OllamaRecommender(url, model)
     except ValueError as exc:
         raise HTTPException(503, "Local inference is not configured") from exc
