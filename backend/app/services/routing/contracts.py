@@ -5,7 +5,15 @@ from datetime import datetime
 from math import isfinite
 from typing import Annotated, Protocol, Self, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    model_validator,
+)
 
 MAX_TRANSIT_SEGMENTS = 12
 MAX_ROUTE_POINTS = 1200

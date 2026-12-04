@@ -74,7 +74,8 @@ def test_otp_never_bridges_missing_paths_and_validates_point_counts() -> None:
     assert [p.mode for p in shape.paths] == ["WALK", "RAIL"]
     assert shape.paths[0].coordinates == POINTS
     assert otp_geometry([first, {"mode": "RAIL"}]) is None
-    assert otp_geometry([first, {**second, "legGeometry": {"length": 4, "points": ENCODED}}]) is None
+    wrong_length = {**second, "legGeometry": {"length": 4, "points": ENCODED}}
+    assert otp_geometry([first, wrong_length]) is None
 
 
 def test_otp_shape_belongs_to_same_earliest_arrival_itinerary() -> None:
