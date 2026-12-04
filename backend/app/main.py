@@ -33,6 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
     @application.exception_handler(CatalogUnavailable)
     async def catalog_unavailable(request: Request, exc: CatalogUnavailable) -> JSONResponse:
         return JSONResponse({"detail": "Facility catalog unavailable"}, status_code=503)
