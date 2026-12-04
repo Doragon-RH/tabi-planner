@@ -2,9 +2,9 @@
 
 Refs #9, #8, #11, #13
 
-SQLite のローカル専用ジョブキューと別プロセスのワーカーを使う。既存の旅行保存と認証処理をそのまま利用し、API は保存済みの本人の旅行を取得して revision と照合する。Supabase のスキーマやクラウドは変更しない。
+SQLite または明示的に選択したローカルPostgreSQL共有キューと別プロセスのワーカーを使う。既存の旅行保存と認証処理をそのまま利用し、API は保存済みの本人の旅行を取得して revision と照合する。Supabase のスキーマやクラウドは変更しない。
 
-- `APP_ENV=local` かつ `LOCAL_OPTIMIZATION_DB` を明示した場合だけ API を有効化する。ローカルファイルに旅行内容が入るため、リポジトリにコミットしない。開発データのみを使用する。
+- `APP_ENV=local` で `LOCAL_OPTIMIZATION_DB` または後述の `LOCAL_OPTIMIZATION_POSTGRES_URL` を選択すると API を有効化する。ローカルファイルに旅行内容が入るため、リポジトリにコミットしない。開発データのみを使用する。
 - バックエンドとワーカーを同じホスト上で起動し、絶対パスで同じ SQLite を指定する（例: リポジトリの data/optimization.sqlite）。OSRM_BASE_URL を設定する。
 - ロック済み開発依存と評価用 Gurobi を用意し、別ターミナルで `uv run --no-sync python -m app.services.optimization.local_worker` を起動する。
 - POST /api/v1/trips/{trip_id}/optimization-jobs : revision, requested_plans=1, windows (候補ID、日付、役割、営業開始・終了の分数、スコア、出典)。HTTP 202 とジョブIDを返す。
@@ -34,16 +34,25 @@ SQLite のローカル専用ジョブキューと別プロセスのワーカー�
 
 ## 共有キューへの接続境界
 
-queue_contracts.py にJobRequest/JobView/Claim、JobQueue/WorkerQueue、正規化入力・保存済み入力に対する結果検証を分離した。既存SQLite・API・別プロセスワーカーはこの契約を使い続ける。SQLiteでも完了時に期限切れleaseを保守処理し、他のポーリングがなかった場合でも120秒の境界以降に古いワーカーの結果を保存しない。PostgreSQLアダプターと本番API接続はまだ行っていない。
+queue_contracts.py にJobRequest/JobView/Claim、JobQueue/WorkerQueue、正規化入力・保存済み入力に対する結果検証を分離した。既存SQLite・API・別プロセスワーカーはこの契約を使い続ける。SQLiteでも完了時に期限切れleaseを保守処理し、他のポーリングがなかった場合でも120秒の境界以降に古いワーカーの結果を保存しない。PostgreSQLアダプターとローカル接続は後述。本番API接続は行っていない。
 
 
-## 共有PostgreSQLアダプター（ドライバー未接続）
+## 共有PostgreSQLアダプター
 
 postgres_jobs.py は共有schema draftに対するJobQueue実装。DBドライバー依存を持たず、信頼済みトランザクションとパラメータバインドを提供するQuerySessionを注入する。SQLに利用者の入力値を連結しない。DBから返された所有者・旅行・revision・要求案数と正規化入力を検証し、APIの検証済み下書きとDB内のスナップショットが異なる場合は投入トランザクションごとロールバックする。結果はDBのleaseと保存済み入力に対して検証し、取消・削除・失効済みの処理は完了を拒否する。旅行削除はDBのFK cascadeを前提とし、アダプターは残存の有無を確認する。キューDB障害はAPIで詳細を伏せた503として扱う。
 
-単体試験は注入した模擬トランザクションでパラメータ・commit/rollback・所有者照合・lease拒否を確認する。実PostgreSQLへのPythonドライバー接続、依存ロック、専用接続ロールの認証情報、TLS、接続/文/ロックタイムアウト、正式migration、実DBでのAPI/worker統合試験は未完了。既存create_appとlocal_workerの起動設定は変更しない。共有キューを本番で有効化しない。実装の次段階でSupabaseの接続方式に応じたドライバー設定（transaction poolerのprepared statement制限など）を確認する。
+単体試験は注入した模擬トランザクションでパラメータ・commit/rollback・所有者照合・lease拒否を確認する。正式migrationと実DBのAPI/worker境界試験は完了し、次節でローカル起動設定を説明する。本番依存ロック、TLS、接続ロール運用は未完了。共有キューを本番で有効化しない。実装の次段階でSupabaseの接続方式に応じたドライバー設定（transaction poolerのprepared statement制限など）を確認する。
 
 
-## 実PostgreSQLとの接続検証（CI専用）
+## 実PostgreSQLとの接続検証
 
 Supabase Integration CIでは、ロック済みバックエンドに別管理のハッシュ固定済み開発用psycopgを追加し、使い捨てローカルDBに一時的なNOINHERITログインロールを作る。各トランザクションは新しい接続でSET LOCAL ROLEを実行し、専用キューロールでSQLをパラメータバインドする。接続5秒、statement 5秒、lock 2秒、idle in transaction 5秒、prepared statement無効。実AuthトークンとPostgRESTで旅行を保存し、APIの投入・読取・取消、別接続のclaim/finish、古いrevision、他人からの操作、無料枠、旅行削除を検証する。ソルバーはこの試験では実行せず、明示的な合成結果を使う。本番依存・本番接続設定はまだ変更せず、TLSなしの接続はループバック試験限定。本番のTLS/接続プール、専用接続ロールの運用、依存ロック統合と公開API/worker起動は後続。
+
+## ローカル共有キューの起動（任意）
+
+- 開発用のローカルSupabaseに追跡済みmigrationを適用する。APIのAuth/PostgRESTとキュー接続は必ず同一の使い捨てローカルDBを使う。異なるローカルスタックの混在は未検証。
+- backendで `uv sync --locked` の後に `uv pip install --no-deps --require-hashes --only-binary :all: -r scripts/queue-test-requirements.txt` を実行する。純PythonドライバーはOSのlibpqが必要。評価用ソルバーは別途開発手順に従う。
+- ローカルDB管理者がランダムなパスワードの専用LOGINロール（名前はtabi_queue_で始まる、NOINHERIT・NOSUPERUSER・NOBYPASSRLS・NOCREATEROLE・NOCREATEDB）を作り、tabi_queue_serviceへのSET権限だけを付与する。postgresやservice_roleの資格情報はアプリに渡さない。
+- APIとワーカー両方に `APP_ENV=local`、ローカル `SUPABASE_URL`、publishable key、`LOCAL_OPTIMIZATION_POSTGRES_URL` を設定する。接続URLはループバックのpostgres DB、明示ポート、専用ロール、URLエンコードされたパスワードのみ。SQLite用 `LOCAL_OPTIMIZATION_DB` は空にする。秘密は環境変数で渡しコミットしない。Docker Composeの既定構成は変更しない。
+- `uv run --no-sync uvicorn app.main:app` と `uv run --no-sync python -m app.services.optimization.local_worker` を別プロセスで起動する。各DB操作は新規接続・短いトランザクション・SET LOCAL ROLE・パラメータバインドを使う。実ログインの権限も検査する。ローカル限定のためTLS無効、hostaddrもループバックへ固定する。プール・公開環境接続はまだ無効。
+- CIは実際のcreate_appとワーカー用の同じ設定関数を別インスタンスで使用する。従来の取消等に加え、経路が未設定の実ワーカープロセスの失敗保存を確認する。実Gurobiの成功ケース、ホスト環境TLS・接続プール・負荷・本番運用は後続。

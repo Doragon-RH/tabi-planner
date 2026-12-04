@@ -1,40 +1,26 @@
 """Exercise the Python queue adapter against disposable local PostgreSQL only."""
 
+import os
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, time
+from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 import psycopg
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from app.api.trips import create_trips_router
 from app.domain.planning import Location, TravelDay, TripDraft, VisitCandidate
 from app.services.optimization.contracts import SolveResult
+from app.main import create_app
 from app.services.optimization.jobs import JobConflict
-from app.services.optimization.postgres_jobs import (
-    DatabaseFailure,
-    Parameters,
-    PostgresJobStore,
-    QuerySession,
-)
+from app.services.optimization.local_worker import process_one
+from app.services.optimization.postgres_jobs import PostgresJobStore
 from app.services.optimization.queue_contracts import ActivityEvidence, JobRequest
-
-
-class Session:
-    def __init__(self, connection):
-        self.connection = connection
-
-    def query(self, statement: str, parameters: Parameters = ()) -> tuple[str, ...]:
-        with self.connection.execute(statement, parameters) as cursor:
-            rows = cursor.fetchall()
-            if any(len(row) != 1 or not isinstance(row[0], str) for row in rows):
-                raise DatabaseFailure()
-            return tuple(row[0] for row in rows)
+from app.services.optimization.runtime_queue import configured_optimization_jobs
 
 
 @contextmanager
@@ -80,23 +66,22 @@ def disposable_queue(url: str) -> Iterator[PostgresJobStore]:
                     )
                 )
 
-                @contextmanager
-                def transaction() -> Iterator[QuerySession]:
-                    try:
-                        with psycopg.connect(
-                            **settings, user=login, password=password, prepare_threshold=None
-                        ) as conn:
-                            conn.execute("set local role tabi_queue_service")
-                            identity = conn.execute(
-                                "select current_user::text, session_user::text"
-                            ).fetchone()
-                            if identity != ("tabi_queue_service", login):
-                                raise DatabaseFailure()
-                            yield Session(conn)
-                    except psycopg.Error as exc:
-                        raise DatabaseFailure(exc.sqlstate) from None
-
-                yield PostgresJobStore(transaction)
+                host = parsed.hostname
+                authority = f"[{host}]" if ":" in host else host
+                local_url = f"postgresql://{login}:{password}@{authority}:{parsed.port}/postgres"
+                with patch.dict(
+                    os.environ,
+                    {
+                        "APP_ENV": "local",
+                        "LOCAL_OPTIMIZATION_POSTGRES_URL": local_url,
+                        "LOCAL_OPTIMIZATION_DB": "",
+                        "LOCAL_TEST_GRANTS_DB": "",
+                        "OSRM_BASE_URL": "",
+                    },
+                ):
+                    store = configured_optimization_jobs("local")
+                    assert isinstance(store, PostgresJobStore)
+                    yield store
             finally:
                 admin.execute(sql.SQL("drop role {}").format(sql.Identifier(login)))
     except psycopg.Error:
@@ -156,8 +141,7 @@ def expect(response, status: int, label: str):
 
 def exercise_queue(db_url: str, h1: dict[str, str], h2: dict[str, str], owner: str) -> None:
     with disposable_queue(db_url) as store:
-        app = FastAPI()
-        app.include_router(create_trips_router(jobs=store))
+        app = create_app()
         draft, request = fixture()
         with TestClient(app) as api:
             trip = expect(
@@ -212,7 +196,18 @@ def exercise_queue(db_url: str, h1: dict[str, str], h2: dict[str, str], owner: s
                 raise AssertionError("Cancelled lease published a result")
             cancelled = expect(api.get(second_path, headers=h1), 200, "cancelled state")
             assert cancelled.json()["state"] == "cancelled"
-            expect(api.delete(path + "?revision=2", headers=h1), 204, "cascade delete")
+            changed["revision"] = 2
+            expect(api.patch(path, headers=h1, json=changed), 200, "third revision")
+            third = expect(
+                api.post(jobs, headers=h1, json={**body, "revision": 3}), 202, "worker submit"
+            ).json()
+            # The real worker child must publish a controlled failure when routing is absent.
+            # No solver license or external routing service is required for this check.
+            assert process_one(store)
+            failed = expect(api.get(jobs, headers=h1), 200, "worker failure").json()
+            assert failed["id"] == third["id"] and failed["state"] == "failed"
+            assert failed["result"]["status"] == "failed"
+            expect(api.delete(path + "?revision=3", headers=h1), 204, "cascade delete")
             store.purge_trip(UUID(owner), UUID(trip["id"]))
             assert store.claim_next() is None
         print("Real Python/PostgreSQL queue, Auth API, worker boundary and deletion passed")

@@ -5,12 +5,13 @@ from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from time import monotonic, sleep
 
+from app.core.config import Settings
 from app.domain.planning import Transport
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.draft_time_cell import DraftTimeCellSolver
 from app.services.optimization.jobs import JobConflict
-from app.services.optimization.local_jobs import configured_local_jobs
 from app.services.optimization.queue_contracts import Claim, WorkerQueue
+from app.services.optimization.runtime_queue import configured_optimization_jobs
 from app.services.routing.contracts import RoutingProvider, RoutingUnavailable
 from app.services.routing.osrm import OsrmProvider
 from app.services.routing.otp import OtpProvider
@@ -116,9 +117,9 @@ def process_one(store: WorkerQueue) -> bool:
 
 
 def main() -> None:
-    store = configured_local_jobs()
+    store = configured_optimization_jobs(Settings.from_env().app_env)
     if store is None:
-        raise SystemExit("Set LOCAL_OPTIMIZATION_DB in a local development environment")
+        raise SystemExit("Configure a local SQLite or PostgreSQL optimization queue")
     while True:
         if not process_one(store):
             sleep(1)
