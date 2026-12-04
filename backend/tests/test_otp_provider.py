@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -91,7 +91,7 @@ def test_same_coordinate_has_zero_travel_without_network() -> None:
 
 def detail_node(*, start: int = 10, end: int = 40) -> dict[str, Any]:
     def stamp(minute: int) -> str:
-        return (START + timedelta(minutes=minute)).astimezone(timezone.utc).isoformat()
+        return (START + timedelta(minutes=minute)).astimezone(UTC).isoformat()
 
     return {
         "start": stamp(start),
