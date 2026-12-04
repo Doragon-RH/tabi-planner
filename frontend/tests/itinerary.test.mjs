@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { presentPlan, resultMessages } from "../src/features/itinerary/presentation.ts";
+import { isCurrentResult, presentPlan, resultMessages } from "../src/features/itinerary/presentation.ts";
 
 const candidates = [
   { id: "a", location: { name: "必須施設" }, priority: "must" },
@@ -30,4 +30,26 @@ test("mandatory exclusions and missing candidates are rejected", () => {
 test("search timeout is distinguished from proven infeasibility", () => {
   assert.notEqual(resultMessages.no_solution_found, resultMessages.infeasible);
   assert.match(resultMessages.no_solution_found, /確定したわけではありません/);
+});
+
+test("result identity and revision must match the current trip", () => {
+  assert.equal(isCurrentResult({ tripId: "a", revision: 2 }, { tripId: "a", revision: 2 }), true);
+  assert.equal(isCurrentResult({ tripId: "a", revision: 2 }, { tripId: "a", revision: 3 }), false);
+  assert.equal(isCurrentResult({ tripId: "a", revision: 2 }, { tripId: "b", revision: 2 }), false);
+  assert.equal(isCurrentResult({ tripId: "a", revision: 0 }, { tripId: "a", revision: 0 }), false);
+});
+
+test("comparison metrics are derived from scheduled visits", () => {
+  const view = presentPlan(plan, candidates);
+  assert.deepEqual(view.priorityCounts, { must: 1, want: 0, interested: 0 });
+  assert.equal(view.dwellSeconds, 3600);
+});
+
+test("invalid and overlapping visit times are rejected", () => {
+  assert.throws(() => presentPlan({ ...plan, visits: [{ ...plan.visits[0], departure: "09:00" }] }, candidates));
+  assert.throws(() => presentPlan({ ...plan, visits: [{ ...plan.visits[0], arrival: "25:00" }] }, candidates));
+  assert.throws(() => presentPlan({ visits: [
+    plan.visits[0],
+    { candidate_id: "b", day: "2027-04-01", arrival: "10:30", departure: "11:30" },
+  ], excluded: [] }, candidates));
 });

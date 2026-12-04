@@ -8,6 +8,22 @@ export type SolveResult = {
   plans: Plan[];
   detail?: string | null;
 };
+export type TripVersion = { tripId: string; revision: number };
+
+export function isCurrentResult(calculated: TripVersion, current: TripVersion): boolean {
+  return calculated.tripId === current.tripId &&
+    Number.isSafeInteger(calculated.revision) && calculated.revision > 0 &&
+    calculated.revision === current.revision;
+}
+
+function seconds(clock: string): number {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(clock);
+  if (!match) throw new Error("Invalid visit time");
+  const h = Number(match[1]), m = Number(match[2]), s = Number(match[3] ?? 0);
+  if (h >= 24 || m >= 60 || s >= 60) throw new Error("Invalid visit time");
+  return h * 3600 + m * 60 + s + Number("0." + (match[4] ?? "0"));
+}
+
 export type NamedVisit = PlannedVisit & { name: string; priority: Candidate["priority"] };
 export type NamedExclusion = ExcludedCandidate & { name: string; priority: Candidate["priority"] };
 
@@ -22,6 +38,7 @@ export function presentPlan(plan: Plan, candidates: Candidate[]) {
   }
   const visits: NamedVisit[] = plan.visits.map((visit) => {
     const candidate = get(visit.candidate_id);
+    if (seconds(visit.departure) <= seconds(visit.arrival)) throw new Error("Invalid visit duration");
     return { ...visit, name: candidate.location.name, priority: candidate.priority };
   });
   const excluded: NamedExclusion[] = plan.excluded.map((item) => {
@@ -34,9 +51,19 @@ export function presentPlan(plan: Plan, candidates: Candidate[]) {
   }
   const days = Array.from(new Set(visits.map((visit) => visit.day))).sort().map((day) => ({
     day,
-    visits: visits.filter((visit) => visit.day === day).sort((a, b) => a.arrival.localeCompare(b.arrival)),
+    visits: visits.filter((visit) => visit.day === day).sort((a, b) => seconds(a.arrival) - seconds(b.arrival)),
   }));
-  return { days, excluded, visitCount: visits.length, requiredCount: visits.filter((visit) => visit.priority === "must").length };
+  for (const day of days) {
+    for (let i = 1; i < day.visits.length; i++) {
+      if (seconds(day.visits[i].arrival) < seconds(day.visits[i - 1].departure)) {
+        throw new Error("Overlapping visits");
+      }
+    }
+  }
+  const priorityCounts = { must: 0, want: 0, interested: 0 };
+  for (const visit of visits) priorityCounts[visit.priority]++;
+  const dwellSeconds = visits.reduce((sum, visit) => sum + seconds(visit.departure) - seconds(visit.arrival), 0);
+  return { days, excluded, visitCount: visits.length, requiredCount: priorityCounts.must, priorityCounts, dwellSeconds };
 }
 
 export const resultMessages = {

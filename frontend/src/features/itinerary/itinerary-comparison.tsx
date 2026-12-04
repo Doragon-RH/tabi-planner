@@ -2,13 +2,22 @@
 
 import { useState } from "react";
 import { priorityLabels, type Candidate } from "../planning/types";
-import { presentPlan, resultMessages, type SolveResult } from "./presentation";
+import { isCurrentResult, presentPlan, resultMessages, type SolveResult, type TripVersion } from "./presentation";
 
-export function ItineraryComparison({ result, candidates }: {
+export function ItineraryComparison({ result, candidates, calculated, current, onReplan }: {
   result: SolveResult;
   candidates: Candidate[];
+  calculated: TripVersion;
+  current: TripVersion;
+  onReplan?: () => void;
 }) {
   const [selected, setSelected] = useState(0);
+  if (!isCurrentResult(calculated, current)) {
+    return <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+      旅行条件が変更されたため、以前の計算結果は表示しません。
+      {onReplan && <button type="button" onClick={onReplan} className="ml-2 underline">再計画する</button>}
+    </div>;
+  }
   if (result.status !== "feasible") {
     return <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">{resultMessages[result.status]}</p>;
   }
@@ -27,17 +36,20 @@ export function ItineraryComparison({ result, candidates }: {
     <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5">
       <div>
         <h2 className="text-xl font-bold">旅行プラン</h2>
-        <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動・営業時間・宿泊条件の詳細表示は今後対応します。</p>
+        <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動時間・営業時間・宿泊の検証情報はこの結果契約には含まれていません。</p>
       </div>
       <div className="flex flex-wrap gap-2" aria-label="プラン選択">
         {plans.map((item, i) => (
           <button key={i} type="button" aria-pressed={index === i} onClick={() => setSelected(i)}
             className={"rounded-lg border px-4 py-3 text-sm " + (index === i ? "border-emerald-800 bg-emerald-50" : "border-slate-200")}>
             <span className="block font-semibold">プラン {i + 1}</span>
-            訪問 {item.visitCount}件 ／ 除外 {item.excluded.length}件
+            <span className="block">訪問 {item.visitCount}件 ／ 除外 {item.excluded.length}件</span>
+            <span className="block text-xs">必須 {item.priorityCounts.must}・希望 {item.priorityCounts.want}・興味 {item.priorityCounts.interested}</span>
+            <span className="block text-xs">滞在合計 約{Math.round(item.dwellSeconds / 60)}分</span>
           </button>
         ))}
       </div>
+      {plan.days.length === 0 && <p className="text-sm text-slate-600">この案に採用された訪問候補はありません。</p>}
       {plan.days.map((day) => (
         <div key={day.day}>
           <h3 className="mb-2 font-semibold">{day.day}</h3>
@@ -66,6 +78,7 @@ export function ItineraryComparison({ result, candidates }: {
           </ul>
         )}
       </div>
+      {onReplan && <button type="button" onClick={onReplan} className="rounded-lg border border-emerald-800 px-4 py-2 text-sm">条件を変更して再計画する</button>}
     </section>
   );
 }
