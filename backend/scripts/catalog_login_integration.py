@@ -114,9 +114,8 @@ def verify(db_url: str) -> None:
                                 route + "meal-suggestions", json={"region": "架空地域"}
                             )
                             assert result.status_code == 200
-                            assert (
-                                result.json()["suggestions"][0]["place"]["catalog_id"] == "osm:node/2"
-                            )
+                            suggestion = result.json()["suggestions"][0]["place"]
+                            assert suggestion["catalog_id"] == "osm:node/2"
                         with patch.dict(os.environ, {"LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "0"}):
                             with TestClient(create_app(Settings("local", ()))) as client:
                                 rejected = client.get(route + "search", params={"q": "美術館"})
