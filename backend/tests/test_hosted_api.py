@@ -74,7 +74,8 @@ def test_preview_feature_cannot_be_enabled_elsewhere(configured: None, environme
         ("HOSTED_QUEUE_CA_FILE", "relative.pem"),
         (
             "HOSTED_QUEUE_DATABASE_URL",
-            f"postgresql://tabi_queue_worker_preview:fixture@db.{PROJECT}.supabase.co:5432/postgres",
+            f"postgresql://tabi_queue_worker_preview:fixture"
+            f"@db.{PROJECT}.supabase.co:5432/postgres",
         ),
     ],
 )
