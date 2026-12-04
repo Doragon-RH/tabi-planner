@@ -3,10 +3,12 @@
 import { useRef, useState, type FormEvent } from "react";
 import { searchPlaces, type SearchPlace } from "@/lib/api";
 import { categoryLabels } from "./types";
+import { PlaceProvenance } from "./place-provenance";
 
-export function PlaceSearch({ region, addedIds, onAdd }: {
+export function PlaceSearch({ region, addedIds, full, onAdd }: {
   region: string;
   addedIds: string[];
+  full: boolean;
   onAdd: (place: SearchPlace) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -58,16 +60,16 @@ export function PlaceSearch({ region, addedIds, onAdd }: {
           <div className="min-w-0">
             <p className="font-medium">{place.name}</p>
             <p className="text-xs text-slate-600">{place.region} · {categoryLabels[place.category]}</p>
-            <p className="text-xs text-slate-500">出典: {place.source} / {place.dataset_version} / {place.license}</p>
+            <PlaceProvenance place={place} />
           </div>
-          <button type="button" disabled={addedIds.includes(place.catalog_id)}
+          <button type="button" disabled={full || addedIds.includes(place.catalog_id)}
             onClick={() => onAdd(place)}
             className="shrink-0 rounded-lg border border-emerald-800 px-3 py-2 text-sm disabled:opacity-50">
-            {addedIds.includes(place.catalog_id) ? "追加済み" : "候補に追加"}
+            {addedIds.includes(place.catalog_id) ? "追加済み" : full ? "候補数上限" : "候補に追加"}
           </button>
         </article>
       ))}
-      <p className="text-xs text-slate-500">初期の地域限定カタログに対応。全国検索や地図表示は準備中です。</p>
+      <p className="text-xs text-slate-500">地域限定カタログに対応。検索結果の位置は地図でも確認できます。全国検索は準備中です。</p>
     </section>
   );
 }

@@ -1,10 +1,11 @@
 """Source-qualified facility records shared by search and recommendation."""
 
+import re
 import unicodedata
 from collections.abc import Iterable
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.domain.planning import Category, DomainModel, PlaceName
 
@@ -22,6 +23,19 @@ class CatalogPlace(DomainModel):
     category: Category = "other"
     region: str = Field(default="", max_length=200)
     opening_hours: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("opening_hours")
+    @classmethod
+    def normalize_hours(cls, value: str | None) -> str | None:
+        return value or None
+
+    @property
+    def source_url(self) -> str | None:
+        if self.source == "osm" and re.fullmatch(
+            r"(node|way|relation)/[1-9][0-9]*", self.source_id
+        ):
+            return f"https://www.openstreetmap.org/{self.source_id}"
+        return None
 
     @property
     def catalog_id(self) -> str:

@@ -63,6 +63,8 @@ export type SearchPlace = {
   source: string;
   dataset_version: string;
   license: string;
+  opening_hours?: string | null;
+  source_url?: string | null;
 };
 
 export async function searchPlaces(query: string, region: string): Promise<SearchPlace[]> {

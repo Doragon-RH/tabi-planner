@@ -159,7 +159,7 @@ export function TripPlanner() {
 
       <Panel step="STEP 02" title="行きたい場所を集める" description="全部回れるかどうかは、今は考えなくて大丈夫。気になる候補を自由に登録し、行きたい度合いを選んでください。">
         <CandidateMap candidates={draft.candidates} full={draft.candidates.length >= MAX_CANDIDATES} onAdd={addMapLocation} />
-        <PlaceSearch key={draft.region} region={draft.region}
+        <PlaceSearch key={draft.region} region={draft.region} full={draft.candidates.length >= MAX_CANDIDATES}
           addedIds={draft.candidates.flatMap((candidate) => candidate.location.catalog_id ? [candidate.location.catalog_id] : [])}
           onAdd={addSearchedPlace} />
         <form onSubmit={addCandidate} className="flex flex-col gap-2 sm:flex-row sm:items-end">

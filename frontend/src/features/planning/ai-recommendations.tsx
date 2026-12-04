@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { recommendPlaces, type SuggestedPlace } from "@/lib/api";
 import { categoryLabels } from "./types";
+import { PlaceProvenance } from "./place-provenance";
 
 export function AiRecommendations({ region, interests, addedIds, full, onAdd }: {
   region: string;
@@ -46,7 +47,7 @@ export function AiRecommendations({ region, interests, addedIds, full, onAdd }: 
           <p className="font-semibold">{place.name}</p>
           <p className="text-xs text-slate-600">{place.region} · {categoryLabels[place.category]}</p>
           <p className="my-2">AIの推薦理由：{place.reason}</p>
-          <p className="text-xs text-slate-500">出典: {place.source} / {place.dataset_version} / {place.license}</p>
+          <PlaceProvenance place={place} />
           <button type="button" disabled={full || addedIds.includes(place.catalog_id)} onClick={() => onAdd(place)}
             className="mt-2 rounded-lg border border-emerald-800 px-3 py-2 disabled:opacity-50">
             {addedIds.includes(place.catalog_id) ? "追加済み" : "候補に追加"}
