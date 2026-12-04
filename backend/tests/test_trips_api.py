@@ -62,7 +62,8 @@ def test_authenticated_trip_crud() -> None:
     assert created.status_code == 201
     assert created.json()["owner_id"] == str(OWNER)
     assert api.get(endpoint, headers=HEADERS).status_code == 200
-    updated = api.patch(endpoint, headers=HEADERS, json={"revision": 1, "draft": {"title": "夏の旅"}})
+    patch = {"revision": 1, "draft": {"title": "夏の旅"}}
+    updated = api.patch(endpoint, headers=HEADERS, json=patch)
     assert updated.json()["revision"] == 2
     assert updated.json()["draft"]["title"] == "夏の旅"
     assert api.delete(endpoint + "?revision=1", headers=HEADERS).status_code == 204
@@ -72,7 +73,8 @@ def test_owner_filter_and_revision_conflicts() -> None:
     api = client()
     assert api.get(f"/api/v1/trips/{uuid4()}", headers=HEADERS).status_code == 404
     endpoint = f"/api/v1/trips/{TRIP}"
-    assert api.patch(endpoint, headers=HEADERS, json={"revision": 2, "draft": {}}).status_code == 409
+    conflict = api.patch(endpoint, headers=HEADERS, json={"revision": 2, "draft": {}})
+    assert conflict.status_code == 409
     assert api.delete(endpoint + "?revision=2", headers=HEADERS).status_code == 409
     forged = api.post("/api/v1/trips", headers=HEADERS, json={"owner_id": str(uuid4())})
     assert forged.status_code == 422
