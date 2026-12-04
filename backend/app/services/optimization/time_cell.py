@@ -2,14 +2,19 @@
 
 from bisect import bisect_left
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import ceil, isfinite
 from typing import Literal
+
+from app.services.routing.contracts import RoutingUnavailable
 
 Kind = Literal["sightseeing", "lunch", "dinner", "cafe"]
 Node = tuple[str, int]
 FOOD = {"lunch", "dinner", "cafe"}
 SOURCE: Node = ("START", 0)
+TimedTravel = Callable[[str, str, int], float | None]
+MAX_TIMED_ARCS = 100_000
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,8 @@ class DayInput:
     penalty_per_minute: float = 0.015
     max_travel_minutes: int | None = None
     required_sites: frozenset[str] = frozenset()
+    # Optional departure-sensitive lookup: local minute, elapsed minutes including waiting.
+    travel_at: TimedTravel | None = None
 
 
 @dataclass(frozen=True)
@@ -55,7 +62,7 @@ class Network:
 
 
 def build_network(day: DayInput) -> Network:
-    """Keep only earliest-start transitions on a static travel-time matrix."""
+    """Use earliest starts for static travel; preserve later starts for scheduled travel."""
     if not (0 <= day.start < day.end <= 1440 and day.slot > 0):
         raise ValueError("invalid day window")
     if (day.end - day.start) % day.slot:
@@ -73,21 +80,32 @@ def build_network(day: DayInput) -> Network:
     if not day.required_sites <= activity_sites:
         raise ValueError("mandatory site has no activity")
     sites = activity_sites | {day.origin, day.destination}
-    for i in sites:
-        for j in sites:
-            if i == j:
-                continue
-            if (i, j) not in day.travel_minutes:
-                raise ValueError("unknown travel duration")
-            minutes = day.travel_minutes[i, j]
-            if minutes is not None and (not isfinite(minutes) or minutes < 0):
-                raise ValueError("invalid travel duration")
+    timed = day.travel_at is not None
+    if timed and day.travel_minutes:
+        raise ValueError("Cannot mix static and scheduled travel evidence")
+    if not timed:
+        for i in sites:
+            for j in sites:
+                if i == j:
+                    continue
+                if (i, j) not in day.travel_minutes:
+                    raise ValueError("unknown travel duration")
+                minutes = day.travel_minutes[i, j]
+                if minutes is not None and (not isfinite(minutes) or minutes < 0):
+                    raise ValueError("invalid travel duration")
 
-    def travel(i: str, j: str) -> int | None:
+    def travel(i: str, j: str, cell: int) -> int | None:
         if i == j:
             return 0
-        minutes = day.travel_minutes[i, j]
-        return None if minutes is None else max(1, ceil(minutes / day.slot))
+        if day.travel_at is not None:
+            if cell >= horizon:
+                return None
+            cost = day.travel_at(i, j, day.start + cell * day.slot)
+            if cost is not None and (not isfinite(cost) or cost < 0):
+                raise RoutingUnavailable("Invalid scheduled travel duration")
+            return None if cost is None else max(1, ceil(cost / day.slot))
+        cost = day.travel_minutes[i, j]
+        return None if cost is None else max(1, ceil(cost / day.slot))
 
     durations: dict[str, int] = {}
     starts: dict[str, list[int]] = {}
@@ -110,28 +128,55 @@ def build_network(day: DayInput) -> Network:
         starts[a.id] = list(range(lo, hi + 1))
 
     arcs: list[Arc] = []
+    reached: set[Node] = {SOURCE}
+
+    def append(arc: Arc) -> None:
+        if timed and len(arcs) >= MAX_TIMED_ARCS:
+            raise TimeoutError("Scheduled network arc limit exceeded")
+        arcs.append(arc)
+        if timed:
+            reached.add(arc.v)
 
     def connect(u: Node, origin: str, end: int, b: Activity) -> None:
-        q = travel(origin, b.site)
+        possible = starts[b.id]
+        if timed and (not possible or possible[-1] < end):
+            return
+        q = travel(origin, b.site, end)
         if q is None:
             return
-        possible = starts[b.id]
         ix = bisect_left(possible, end + q)
         if ix < len(possible):
-            arcs.append(Arc(u, (b.id, possible[ix]), q, b.score))
+            # A later activity start can catch a different service or reduce waiting.
+            # Static travel retains the original earliest-start compression.
+            cells = possible[ix:] if timed else possible[ix : ix + 1]
+            for cell in cells:
+                append(Arc(u, (b.id, cell), q, b.score))
+
+    def expand(a: Activity, t: int) -> None:
+        u = (a.id, t)
+        end = t + durations[a.id]
+        for b in day.activities:
+            if a.id != b.id and not (a.kind in FOOD and b.kind in FOOD):
+                if timed and a.site == b.site:
+                    continue
+                connect(u, a.site, end, b)
+        q = travel(a.site, day.destination, end)
+        if q is not None and end + q <= horizon:
+            append(Arc(u, sink, q, 0))
 
     for b in day.activities:
         connect(SOURCE, day.origin, 0, b)
-    for a in day.activities:
-        for t in starts[a.id]:
-            u = (a.id, t)
-            end = t + durations[a.id]
-            for b in day.activities:
-                if a.id != b.id and not (a.kind in FOOD and b.kind in FOOD):
-                    connect(u, a.site, end, b)
-            q = travel(a.site, day.destination)
-            if q is not None and end + q <= horizon:
-                arcs.append(Arc(u, sink, q, 0))
+    if timed:
+        # Activity durations are strictly positive. Processing cells in time order
+        # ensures every reachable node is expanded once, without querying dead states.
+        for t in range(horizon):
+            for a in day.activities:
+                if (a.id, t) in reached:
+                    expand(a, t)
+    else:
+        for a in day.activities:
+            for t in starts[a.id]:
+                expand(a, t)
 
     outgoing: dict[Node, list[Node]] = defaultdict(list)
     incoming: dict[Node, list[Node]] = defaultdict(list)
