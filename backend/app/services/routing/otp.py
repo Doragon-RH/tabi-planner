@@ -121,13 +121,16 @@ def transit_details(
         for leg in raw:
             if not isinstance(leg, dict):
                 raise ValueError("Invalid segment")
+            mode = leg.get("mode")
+            if not isinstance(mode, str):
+                raise ValueError("Missing segment mode")
             route = leg.get("route")
             name = None
             if isinstance(route, dict):
                 name = optional_text(route.get("longName")) or optional_text(route.get("shortName"))
             segments.append(
                 TransitSegment(
-                    mode=leg.get("mode"),
+                    mode=mode,
                     origin=place_name(leg.get("from")),
                     destination=place_name(leg.get("to")),
                     depart_at=leg_instant(leg.get("start")).astimezone(departure.tzinfo),
