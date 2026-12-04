@@ -6,7 +6,10 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import psycopg
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.api.places import create_places_router
 from app.services.places.catalog import PlaceCatalog
 from app.services.places.postgis_catalog import CatalogSnapshot, PostgisCatalog, import_snapshot
 
@@ -98,6 +101,31 @@ def verify(db_url: str) -> None:
                     expected.search(q, region=region, category=category, lodging=lodging)
                 )
             assert reader.get("osm:node/1") == expected.get("osm:node/1")
+            assert reader.recommendation_candidates("美術館", region="架空地域") == (
+                expected.recommendation_candidates("美術館", region="架空地域")
+            )
+            assert reader.meal_suggestions("架空地域", ((35, 135),), frozenset(), frozenset()) == (
+                expected.meal_suggestions("架空地域", ((35, 135),), frozenset(), frozenset())
+            )
+            application = FastAPI()
+            application.include_router(create_places_router(reader, enable_recommendations=False))
+            with TestClient(application) as client:
+                route = "/api/v1/places/"
+                result = client.get(route + "search", params={"q": "美術館"})
+                assert result.status_code == 200
+                assert len(result.json()["places"]) == 2
+                lookup = client.get(route + "catalog", params={"catalog_id": "osm:node/1"})
+                assert lookup.status_code == 200
+                assert lookup.json()["dataset_version"] == "synthetic-v1"
+                result = client.get(route + "lodging", params={"region": "架空地域"})
+                assert result.status_code == 200 and len(result.json()["places"]) == 1
+                result = client.post(route + "meal-suggestions", json={"region": "架空地域"})
+                assert result.status_code == 200
+                assert result.json()["suggestions"][0]["place"]["catalog_id"] == "osm:node/2"
+                missing = client.get(route + "catalog", params={"catalog_id": "missing"})
+                assert missing.status_code == 404
+                disabled = client.post(route + "recommend", json={"region": "架空地域"})
+                assert disabled.status_code == 503
             nearby = reader.nearby(35, 135, 1000)
             assert [place.source_id for place, _ in nearby] == ["node/1", "node/5", "node/2"]
             assert nearby[0][1] == 0 and 500 < nearby[2][1] < 600
