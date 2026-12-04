@@ -106,6 +106,16 @@ def test_joint_lodging_choice_uses_next_day_and_persists(tmp_path: Path) -> None
     assert claim is not None
     forged = result.model_copy(deep=True)
     forged.plans[0].lodging[0].location = Location(name="not submitted", latitude=36, longitude=135)
+    with pytest.raises(ValueError, match="Travel leg"):
+        store.finish(claim, forged)
+    # Even if the recorded leg endpoints are altered to match the forged location,
+    # the persisted candidate evidence must independently reject it.
+    assert forged.plans[0].travel_legs is not None
+    for leg in forged.plans[0].travel_legs:
+        if leg.day == DAY and leg.destination == evidence[1].location.name:
+            leg.destination = "not submitted"
+        if leg.day == NEXT and leg.origin == evidence[1].location.name:
+            leg.origin = "not submitted"
     with pytest.raises(ValueError, match="submitted options"):
         store.finish(claim, forged)
     store.finish(claim, result)
