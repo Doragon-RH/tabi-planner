@@ -8,6 +8,18 @@ services:
       APP_ENV: local
       PORT: "8080"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}"
+      PLACE_CATALOG_PATH: "${PLACE_CATALOG_PATH:-}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://ollama:11434}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-}"
+      SUPABASE_URL: "${SUPABASE_URL:-}"
+      SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
+      OSRM_BASE_URL: "${OSRM_BASE_URL:-}"
+      OTP_BASE_URL: "${OTP_BASE_URL:-}"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /app/data
+        read_only: true
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)"]
       interval: 10s

@@ -55,18 +55,19 @@ uv run pytest
 
 CIで生成したpackage-lock.jsonとuv.lockをコミット済み。通常の開発ではnpm ci / uv sync --lockedを使用し、依存関係を変更する場合のみlockfileを更新する。
 
-## 4. 任意のローカルLLM
+## 4. ローカル施設データ・任意のLLM
 
 ```sh
 docker compose --profile ai up -d ollama
 docker compose exec ollama ollama list
 ```
 
-モデルはライセンス・日本語品質を確認して別途選定し、明示的に取得する。
-OllamaへのAPI連携はまだ未実装。
+モデルはライセンス・日本語品質を確認して別途選定し、明示的に取得する。ルートの .env に OLLAMA_BASE_URL=http://ollama:11434 と OLLAMA_MODEL を設定する。
+承認済みの正規化済み地域カタログを data/catalog.json に保存し、PLACE_CATALOG_PATH=/app/data/catalog.json を設定する。data はDockerに読み取り専用でマウントされ、Gitには登録しない。
+設定変更時はバックエンドを再起動する。モデル取得とデータ取り込みは自動で行わない。
 
 ## 5. DB・経路検索
 
-Supabase CLIでのローカル初期化はsupabase/README.mdを参照。
+Supabase CLIでのローカル初期化はsupabase/README.mdを参照。DockerバックエンドはSUPABASE_URL・SUPABASE_PUBLISHABLE_KEYを設定可能。ローカルSupabaseのHTTPループバックにはネイティブ起動のFastAPIを使う。実クラウド接続は承認済みの検証環境に限定する。
 OSRM・OTPはデータ検証後に起動設定を追加する。現在のAPI疎通には不要。
 クラウド契約・認証情報・課金は不要な段階。
