@@ -68,3 +68,10 @@ Shared Queue Solver Development CI は develop 向けPRを対象に、既存と�
 Supabaseの最新の接続・SSL仕様に合わせ、hosted_queue.py に独立した接続境界を追加。Auth APIの標準プロジェクトURLと同一プロジェクトのdirect endpoint（5432）またはdashboardから取得したshared session pooler（5432、専用ロール.project-ref）を許容し、transaction pooler・管理者ロール・任意ホスト・DSNオプション・ローカル接続を拒否する。プロジェクトごとのroot certificateをファイルとして用意し、verify-fullでホストとCAを検証する。GSSへの代替とprepared statementsは無効。トランザクション内のstatement/lock/idle timeout、実ログイン権限確認とSET LOCAL ROLEを共通化し、一プロセス一同時接続・短いトランザクションに制限する。これは接続プールではなく、総インスタンス数の上限・プールサイズ・TLS強制・専用ロール運用を別途決める必要がある。
 
 単体試験はドライバー境界・エラー秘匿を検証し、既存実ローカルDBのrole検査も再実行する。実ホスト証明書・ネットワーク・poolerと実DBのTLS試験、依存ロックとコンテナへのドライバー追加、API/workerの公開起動は未実施。公開環境のoptimization APIは引き続き無効。参照: https://supabase.com/docs/guides/database/connecting-to-postgres 、https://supabase.com/docs/guides/platform/ssl-enforcement
+
+
+## ワーカーの停止・計算時間の厳格化
+
+SIGTERM/SIGINTは主プロセスの停止イベントに変換し、新規ジョブの取得を止める。待機と障害時バックオフも停止可能。実行中の子プロセスは最大0.25秒間隔で停止を確認し、結果が未確定なら終了して失敗結果を1回だけ保存する。保存の成否が不明な場合は再計算せず既存のリース失効に任せる。停止は経路なしの証明ではない。子プロセスの終了を確認できなければ追加ジョブを処理しない。
+
+従来のpipeで部分フレームを受信するとpoll後もブロックし得るため、独立プロセスの終了を待ち、45秒を超えたら強制停止する。結果はジョブごとの非公開一時ディレクトリ（0700）内の0600ファイルに書き、正常終了後のみ最大1MBを読む。通常終了・失敗・タイムアウト時に一時ディレクトリを削除する。強制終了やOS障害時は残存し得るため、本番では永続ボリュームを使わない。停止時のDB接続と保存の厳密な終了時間、実ホストの停止猶予、商用ソルバーの動作は本番相当環境で別途検証する。
