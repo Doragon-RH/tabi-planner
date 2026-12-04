@@ -78,6 +78,43 @@ def verify_plan_timing(
         issues.append(VerificationIssue(day, code, detail))
         violation = violation or hard
 
+    def check_leg(
+        day: date,
+        current: Location | None,
+        target: Location | None,
+        departed: datetime,
+        deadline: datetime,
+    ) -> float:
+        if current is None or target is None:
+            return 0.0
+        try:
+            cost = provider.route(coordinate(current), coordinate(target), departed)
+        except (RoutingUnavailable, ValueError):
+            issue(day, "route_unverified", f"{current.name} to {target.name}")
+            return 0.0
+        if cost is None:
+            issue(day, "no_route", f"{current.name} to {target.name}", hard=True)
+            return 0.0
+        try:
+            arrival = departed + timedelta(seconds=cost.duration_seconds)
+        except OverflowError:
+            issue(day, "route_unverified", "Invalid route duration")
+            return 0.0
+        legs.append(
+            VerifiedLeg(
+                day,
+                current.name,
+                target.name,
+                departed,
+                arrival,
+                cost.duration_seconds,
+                cost.distance_meters,
+            )
+        )
+        if arrival > deadline:
+            issue(day, "insufficient_travel_time", target.name, hard=True)
+        return cost.duration_seconds
+
     origin: Location | None = draft.start_location
     for day in draft.days:
         assert day.activity_start is not None and day.activity_end is not None
@@ -96,49 +133,19 @@ def verify_plan_timing(
         departed = at(day.date, day.activity_start)
         travel_seconds = 0.0
 
-        def check_leg(target: Location | None, deadline: datetime) -> None:
-            nonlocal travel_seconds
-            if current is None or target is None:
-                return
-            try:
-                cost = provider.route(coordinate(current), coordinate(target), departed)
-            except (RoutingUnavailable, ValueError):
-                issue(day.date, "route_unverified", f"{current.name} to {target.name}")
-                return
-            if cost is None:
-                issue(day.date, "no_route", f"{current.name} to {target.name}", hard=True)
-                return
-            try:
-                arrival = departed + timedelta(seconds=cost.duration_seconds)
-            except OverflowError:
-                issue(day.date, "route_unverified", "Invalid route duration")
-                return
-            travel_seconds += cost.duration_seconds
-            legs.append(
-                VerifiedLeg(
-                    day.date,
-                    current.name,
-                    target.name,
-                    departed,
-                    arrival,
-                    cost.duration_seconds,
-                    cost.distance_meters,
-                )
-            )
-            if arrival > deadline:
-                issue(day.date, "insufficient_travel_time", target.name, hard=True)
-
         visits = [visit for visit in plan.visits if visit.day == day.date]
         for visit in visits:
             target = candidates[visit.candidate_id].location
             arrival = at(day.date, visit.arrival)
             departure = at(day.date, visit.departure)
-            check_leg(target, arrival)
+            travel_seconds += check_leg(day.date, current, target, departed, arrival)
             if (departure - arrival).total_seconds() < dwell[visit.candidate_id] * 60:
                 issue(day.date, "insufficient_dwell_time", target.name, hard=True)
             current = target
             departed = departure
-        check_leg(destination, at(day.date, day.activity_end))
+        travel_seconds += check_leg(
+            day.date, current, destination, departed, at(day.date, day.activity_end)
+        )
         if day.max_travel_minutes is not None and travel_seconds > day.max_travel_minutes * 60:
             issue(day.date, "daily_travel_limit_exceeded", "Daily travel limit exceeded", hard=True)
         origin = destination
