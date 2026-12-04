@@ -31,3 +31,8 @@ GTFS GraphQLのItinerary.numberOfTransfersとLeg.mode/from/to/start/end/route/he
 ## 合成GTFS/道路網による実OTPサーバー検証
 
 OTP Integration CIを開発向けPRの関連変更・手動実行に限定して追加する。安定版2.10.0のコンテナタグを固定し、Ubuntuのosmium-toolで自作の合成道路XMLをPBF化する。合成GTFSの2便と運行日例外を固定日付で生成し、IANA Asia/Tokyoの時刻を指定してグラフ構築・保存・読込、127.0.0.1のみのGraphQL問い合わせを検証する。2つの出発時刻に対して同じ予定バスの発着時刻が得られ、経過時間に初期待ちが含まれることを確認する。除外日の検索結果が不明な場合は、到達不能を証明した扱いにしない。試験用データは全て自作で実在の運行・道路を示さない。イメージ取得、グラフ構築、実API互換性はCI成功時にのみ検証済みとする。実地域の許諾、乗換、徒歩・実運行精度、全国網羅性は別途。参考: https://docs.opentripplanner.org/en/v2.10.0/Changelog/ 、https://docs.opentripplanner.org/en/dev-2.x/Container-Image/ 、https://docs.opentripplanner.org/en/latest/BuildConfiguration/
+
+
+## 公共交通の実ソルバー・独立ワーカー連携
+
+OTP Integration CIは合成GTFS/歩行グラフから実OTPを起動し、評価用Gurobi 14.0.0とSQLite永続キューを使用する独立ワーカーまで検証する。狭い営業時間の必須3候補に対し、始点から予定バスを利用して訪問し、待ち時間、発着時刻、訪問時刻、経路形状、結果の再取得を検査する。運休例外日には実徒歩経路は存在するが、始めの必須施設の時間枠に到達できない場合のinfeasibleを区別する。実地域の公共交通、PostgreSQL接続との同時統合、商用ソルバー、全国規模の性能はまだ検証しない。
