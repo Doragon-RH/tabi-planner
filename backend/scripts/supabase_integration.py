@@ -120,7 +120,7 @@ def main() -> None:
             )
             check(refreshed, (400, 401, 403), "logged-out refresh token rejected")
             # Existing access JWTs can remain valid until expiry; do not claim immediate revocation.
-            print("Real local Auth, PostgREST, FastAPI CRUD, RLS, revision and logout checks passed")
+            print("Real local Auth, PostgREST, CRUD, RLS, revision and logout checks passed")
         finally:
             for user_id in users:
                 http.delete("/auth/v1/admin/users/" + user_id, headers=admin)
