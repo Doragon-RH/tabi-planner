@@ -77,3 +77,17 @@ Issue #3/#6 の最初の実地域検証として、既存の上野周辺 bbox �
 参照: https://dev.overpass-api.de/overpass-doc/en/preface/commons.html 、 https://www.openstreetmap.org/copyright
 
 2026-12-04 の明示実行（Actions run 47318781166）では公開OverpassがHTTP 502を返し、取得前に停止した。実データの施設件数・経路結果は得られていない。自動再試行はしない。通常のOSRM Integration CIに合成XMLからの同一パイプライン試験を追加し、--synthetic-fixture で test-only / synthetic_fixture として区別する。合成データは実地域データの代替ではない。レビュー済みの実地域XMLを入手できた場合は --input でネットワーク取得なしに検証する。
+
+
+## Overpassに依存しない配布PBFからの地域検証
+
+2026-12-04の再実行（run 47318781166, attempt 2）もOverpassがHTTP 502を返し、実データを取得できなかった。そこで別経路としてGeofabrikの関東PBF配布データを利用できるようにした。公式配布ページ https://download.geofabrik.de/asia/japan/kanto.html と OSM ODbL https://www.openstreetmap.org/copyright を確認し、利用条件を守る。関東ファイルは数百MBなので、通常CIでは取得しない。原本を取得済みであれば以下をローカルで実行する。
+
+    cd backend
+    uv run --locked python -m scripts.regional_pbf --input /path/to/kanto.osm.pbf --source-url https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf --directory /path/to/new-region
+
+osmium-toolが必要。元PBFのサイズ上限800MB、切り出し80MB、XML12MB。元のハッシュ、サイズ、PBFヘッダーのreplication timestamp、配布元URL、osmium版を記録。取得日をデータ版に代用しない。smart抽出で道路wayとrestrictionを補完してからフィルタし、参照整合を確認する。XMLに元々存在しないOverpassのmeta/noteは捏造せず、出典は親PBFの別メタデータとして記録する。切り出し地域は従来と同じ上野周辺。元データからの施設採用と道路検証を同じXMLで行う。PBFの出典が正しいことをハッシュのみで保証するわけではない。
+
+Regional PBF Verificationは明示実行または同一リポジトリのdevelop向けPRに regional-pbf-verification ラベルを付けた場合だけ、固定配布URLから一回取得する。サイズ・接続・総時間を制限し、自動リトライしない。合成CIでは自作XMLをPBFに変換して同じ処理を実行し、test-onlyを保持する。元データはGitへ登録せず、CI終了時に削除する。実地域での成功は明示実行の結果によって別途記録する。参照整合とRoute/Table一致は道路網全体の完全性や独立した現地精度を保証しない。
+
+参照: https://docs.osmcode.org/osmium/latest/osmium-extract.html 、https://docs.osmcode.org/osmium/latest/osmium-tags-filter.html 、https://docs.osmcode.org/osmium/latest/osmium-fileinfo.html
