@@ -33,7 +33,7 @@ jobs:
           sh infrastructure/osrm/build-graph.sh "$RUNNER_TEMP/osrm-fixture" synthetic-roads.osm
           docker run --rm -d --name tabi-osrm-ci -p 127.0.0.1:15000:5000 \
             --mount "type=bind,source=$RUNNER_TEMP/osrm-fixture,target=/data,readonly" \
-            ghcr.io/project-osrm/osrm-backend:v26.9.0 osrm-routed --algorithm mld /data/synthetic-roads.osrm
+            ghcr.io/project-osrm/osrm-backend:v26.9.0-debian osrm-routed --algorithm mld /data/synthetic-roads.osrm
           for attempt in $(seq 1 30); do
             if curl --fail --silent --max-time 3 'http://127.0.0.1:15000/nearest/v1/driving/135,35'; then
               exit 0
