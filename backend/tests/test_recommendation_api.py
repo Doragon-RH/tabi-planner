@@ -44,4 +44,5 @@ def test_recommendation_only_returns_catalog_matches() -> None:
     assert len(response.json()["suggestions"]) == 1
     assert response.json()["suggestions"][0]["catalog_id"] == place.catalog_id
     assert client.post("/recommend", json={}).status_code == 422
-    assert client.post("/recommend", json={"region": "存在しない地域"}).json() == {"suggestions": []}
+    empty = client.post("/recommend", json={"region": "存在しない地域"})
+    assert empty.json() == {"suggestions": []}
