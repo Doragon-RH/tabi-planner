@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.health import router as health_router
 from app.api.places import create_places_router
 from app.api.planning import router as planning_router
+from app.api.trips import create_trips_router
 from app.core.config import Settings
 
 
@@ -20,12 +21,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=list(config.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
     application.include_router(health_router)
     application.include_router(planning_router)
     application.include_router(create_places_router())
+    application.include_router(create_trips_router())
     return application
 
 
