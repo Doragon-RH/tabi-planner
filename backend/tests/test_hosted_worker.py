@@ -49,9 +49,11 @@ def test_hosted_worker_requires_separate_explicit_configuration(tmp_path: Path) 
         {"OSRM_BASE_URL": "http://roads.example.test"},
         {"OTP_BASE_URL": "https://transit.example.test?secret=fixture"},
         {"OTP_BASE_URL": "https://localhost"},
-        {"HOSTED_QUEUE_DATABASE_URL": (
-            f"postgresql://tabi_queue_api_preview:fixture@db.{PROJECT}.supabase.co:5432/postgres"
-        )},
+        {
+            "HOSTED_QUEUE_DATABASE_URL": (
+                f"postgresql://tabi_queue_api_preview:fixture@db.{PROJECT}.supabase.co:5432/postgres"
+            )
+        },
     ],
 )
 def test_unsafe_worker_settings_are_rejected_without_network(
