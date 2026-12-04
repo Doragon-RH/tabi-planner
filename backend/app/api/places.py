@@ -96,7 +96,9 @@ def load_catalog(path: str) -> PlaceCatalog:
     return PlaceCatalog(CatalogPlace.model_validate(record) for record in records)
 
 
-def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
+def create_places_router(
+    catalog: PlaceCatalog | None = None, *, enable_recommendations: bool = True
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/places", tags=["places"])
 
     def active_catalog() -> PlaceCatalog:
@@ -194,5 +196,7 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
             raise HTTPException(404, "Facility not found in configured catalog")
         return SearchPlace.from_catalog(place)
 
-    router.include_router(create_recommendations_router(active_catalog))
+    router.include_router(
+        create_recommendations_router(active_catalog, enabled=enable_recommendations)
+    )
     return router

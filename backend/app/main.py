@@ -29,7 +29,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(planning_router)
-    application.include_router(create_places_router())
+    application.include_router(
+        create_places_router(enable_recommendations=config.app_env == "local")
+    )
     jobs = configured_local_jobs() if config.app_env == "local" else None
     grants = configured_test_grants() if jobs is not None and config.app_env == "local" else None
     grant_source = grants.grants_for if grants is not None else None
