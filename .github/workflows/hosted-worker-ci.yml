@@ -1,0 +1,39 @@
+name: Hosted Worker Image Development CI
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "backend/Dockerfile.worker"
+      - "backend/scripts/worker-requirements.txt"
+      - "backend/app/services/optimization/**"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - ".github/workflows/hosted-worker-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-worker-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build worker-only image with pinned Python wheels
+        run: docker build --platform linux/amd64 -t tabi-worker-ci -f backend/Dockerfile.worker backend
+      - name: Check dependencies and tiny evaluation solve without network
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
+            --entrypoint python tabi-worker-ci -c 'import os; from app.services.optimization.hosted_worker import check_dependencies, check_solver_start; assert os.getuid()!=0; check_dependencies(); check_solver_start(); print("Isolated worker image dependency and evaluation solve checks passed")'
+      - name: Refuse implicit startup or a local configuration
+        run: |
+          set +e
+          docker run --rm --network none tabi-worker-ci
+          missing_status=$?
+          docker run --rm --network none -e APP_ENV=local tabi-worker-ci --run
+          local_status=$?
+          set -e
+          test "$missing_status" = 1
+          test "$local_status" = 1
