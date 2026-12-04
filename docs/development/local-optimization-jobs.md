@@ -56,3 +56,8 @@ Supabase Integration CIでは、ロック済みバックエンドに別管理の
 - APIとワーカー両方に `APP_ENV=local`、ローカル `SUPABASE_URL`、publishable key、`LOCAL_OPTIMIZATION_POSTGRES_URL` を設定する。接続URLはループバックのpostgres DB、明示ポート、専用ロール、URLエンコードされたパスワードのみ。SQLite用 `LOCAL_OPTIMIZATION_DB` は空にする。秘密は環境変数で渡しコミットしない。Docker Composeの既定構成は変更しない。
 - `uv run --no-sync uvicorn app.main:app` と `uv run --no-sync python -m app.services.optimization.local_worker` を別プロセスで起動する。各DB操作は新規接続・短いトランザクション・SET LOCAL ROLE・パラメータバインドを使う。実ログインの権限も検査する。ローカル限定のためTLS無効、hostaddrもループバックへ固定する。プール・公開環境接続はまだ無効。
 - CIは実際のcreate_appとワーカー用の同じ設定関数を別インスタンスで使用する。従来の取消等に加え、経路が未設定の実ワーカープロセスの失敗保存を確認する。実Gurobiの成功ケース、ホスト環境TLS・接続プール・負荷・本番運用は後続。
+
+
+## 実ソルバーと共有キューの開発用統合試験
+
+Shared Queue Solver Development CI は develop 向けPRを対象に、既存と同じ評価用 Gurobi 14.0.0、実 OSRM 26.9.0 の合成道路グラフ、使い捨て Supabase、実 API と子プロセスワーカーを一緒に検証する。実在施設・営業時間・現地交通の精度検証ではない。3件の必須候補を持つ小さな時間セル問題を解き、訪問順・営業時間・4区間の距離/時間/形状を結果としてDBに保存し、認証付きAPIから再取得する。さらに必須候補を営業時間外にして新版を投入し、旧版結果を拒否し、実行不能を空の計画として保存する。旅行削除とキューの消去も確認する。main の通常CI・本番ソルバー・クラウド設定は変更しない。
