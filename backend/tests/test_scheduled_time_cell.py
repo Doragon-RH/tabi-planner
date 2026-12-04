@@ -23,12 +23,8 @@ def test_timed_network_retains_later_starts_and_uses_departure_cell() -> None:
     network = build_network(day)
     assert any(a.u == SOURCE and a.v == ("lunch", 1) for a in network.arcs)
     assert any(a.u == SOURCE and a.v == ("lunch", 2) for a in network.arcs)
-    assert any(
-        a.u == ("sight", 4) and a.v == ("dinner", 8) and a.travel == 2 for a in network.arcs
-    )
-    assert any(
-        a.u == ("sight", 5) and a.v == ("dinner", 8) and a.travel == 1 for a in network.arcs
-    )
+    assert any(a.u == ("sight", 4) and a.v == ("dinner", 8) and a.travel == 2 for a in network.arcs)
+    assert any(a.u == ("sight", 5) and a.v == ("dinner", 8) and a.travel == 1 for a in network.arcs)
 
 
 def test_scheduled_solver_accounts_for_waiting_and_preserves_mandatory_visit() -> None:
