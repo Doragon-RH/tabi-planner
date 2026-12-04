@@ -15,7 +15,8 @@ def osrm_geometry(raw: object) -> RouteGeometry | None:
     if not isinstance(points, list) or not 2 <= len(points) <= MAX_ROUTE_POINTS:
         return None
     try:
-        return RouteGeometry(paths=(RoutePath(mode="CAR", coordinates=points),))
+        path = RoutePath.model_validate({"mode": "CAR", "coordinates": points})
+        return RouteGeometry(paths=(path,))
     except (ValueError, TypeError):
         return None
 
