@@ -1,7 +1,5 @@
-import json
 import os
 from datetime import date
-from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -11,6 +9,8 @@ from app.api.recommendations import create_recommendations_router
 from app.domain.planning import Category, DomainModel
 from app.services.places.catalog import CatalogPlace, PlaceCatalog
 from app.services.places.opening_hours import weekly_windows
+from app.services.places.snapshot import load_catalog as load_catalog
+from app.services.places.snapshot import load_reviewed_catalog
 
 
 class SearchPlace(DomainModel):
@@ -84,30 +84,30 @@ class SearchResponse(DomainModel):
     places: list[SearchPlace]
 
 
-def load_catalog(path: str) -> PlaceCatalog:
-    # Initial local catalog, intentionally bounded. National data will use PostGIS.
-    with Path(path).open("rb") as stream:
-        raw = stream.read(5_000_001)
-    if len(raw) > 5_000_000:
-        raise ValueError("local catalog exceeds size limit")
-    records = json.loads(raw)
-    if not isinstance(records, list) or len(records) > 20_000:
-        raise ValueError("invalid local catalog")
-    return PlaceCatalog(CatalogPlace.model_validate(record) for record in records)
-
-
 def create_places_router(
-    catalog: PlaceCatalog | None = None, *, enable_recommendations: bool = True
+    catalog: PlaceCatalog | None = None,
+    *,
+    enable_recommendations: bool = True,
+    require_reviewed_catalog: bool = False,
 ) -> APIRouter:
+    if require_reviewed_catalog and catalog is not None:
+        raise ValueError("Hosted catalog must be a reviewed file snapshot")
     router = APIRouter(prefix="/api/v1/places", tags=["places"])
+    # Hosted deployments pin both values at application creation, not per request.
+    reviewed_path = os.environ.get("PLACE_CATALOG_PATH", "")
+    reviewed_digest = os.environ.get("PLACE_CATALOG_SHA256", "")
 
     def active_catalog() -> PlaceCatalog:
         if catalog is not None:
             return catalog
-        path = os.environ.get("PLACE_CATALOG_PATH")
+        path = reviewed_path if require_reviewed_catalog else os.environ.get("PLACE_CATALOG_PATH")
         if not path:
             raise HTTPException(503, "Facility catalog is not configured")
         try:
+            if require_reviewed_catalog:
+                if not reviewed_digest:
+                    raise ValueError("Reviewed catalog digest is required")
+                return load_reviewed_catalog(path, reviewed_digest)
             return load_catalog(path)
         except (OSError, ValueError) as exc:
             raise HTTPException(503, "Facility catalog unavailable") from exc
