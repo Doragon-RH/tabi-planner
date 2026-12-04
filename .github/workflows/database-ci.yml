@@ -26,15 +26,8 @@ jobs:
           supabase --version
           test -f supabase/config.jsonc
           test -f supabase/migrations/20261204061756_initial_trips.sql
-      - name: Generate local queue migration for rehearsal
-        run: |
-          supabase migration new --help
-          supabase migration new optimization_queue
-          migration=$(find supabase/migrations -name '*_optimization_queue.sql')
-          test -f "$migration"
-          sed '1c\-- Private optimization queue. Do not apply to hosted projects without release review.' supabase/schema-drafts/optimization_queue.sql > "$migration"
-          echo "QUEUE_MIGRATION=$migration"
-          sha256sum "$migration"
+          test -f supabase/migrations/20261204110720_optimization_queue.sql
+          sha256sum supabase/migrations/20261204110720_optimization_queue.sql
       - name: Start disposable database
         run: |
           supabase db start --help
