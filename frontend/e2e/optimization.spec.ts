@@ -324,7 +324,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
 
   if (scenario === "single" || transit) {
     await page.getByRole("button", { name: "保存済み旅行を取得" }).click();
-    await page.getByRole("button", { name: "削除", exact: true }).click();
+    await page.locator("#my-trips").getByRole("button", { name: "削除", exact: true }).click();
     const message = scenario === "single"
       ? "保存済み旅行は削除されましたが、計算データの削除に失敗しました。開発環境の管理者に確認してください。"
       : "保存済み旅行を削除しました。現在の入力は残っています。";
