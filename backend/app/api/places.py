@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import Field
 
 from app.api.recommendations import create_recommendations_router
 from app.domain.planning import Category, DomainModel
@@ -40,6 +41,27 @@ class SearchPlace(DomainModel):
             opening_hours=place.opening_hours,
             source_url=place.source_url,
         )
+
+
+class MealPoint(DomainModel):
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
+class MealSuggestionRequest(DomainModel):
+    region: str = Field(min_length=1, max_length=200)
+    anchors: list[MealPoint] = Field(default_factory=list, max_length=20)
+    excluded_ids: list[str] = Field(default_factory=list, max_length=100)
+    excluded_points: list[MealPoint] = Field(default_factory=list, max_length=100)
+
+
+class MealSuggestion(DomainModel):
+    place: SearchPlace
+    straight_line_km: float | None = None
+
+
+class MealSuggestionResponse(DomainModel):
+    suggestions: list[MealSuggestion]
 
 
 class SearchResponse(DomainModel):
@@ -86,6 +108,20 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
             places=[
                 SearchPlace.from_catalog(place)
                 for place in active.search(q, region=region, category=category, limit=limit)
+            ]
+        )
+
+    @router.post("/meal-suggestions", response_model=MealSuggestionResponse)
+    def suggest_meals(request: MealSuggestionRequest) -> MealSuggestionResponse:
+        return MealSuggestionResponse(
+            suggestions=[
+                MealSuggestion(place=SearchPlace.from_catalog(place), straight_line_km=distance)
+                for place, distance in active_catalog().meal_suggestions(
+                    request.region,
+                    tuple((p.latitude, p.longitude) for p in request.anchors),
+                    frozenset(request.excluded_ids),
+                    frozenset((p.latitude, p.longitude) for p in request.excluded_points),
+                )
             ]
         )
 

@@ -77,8 +77,8 @@ class Claim:
 def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
     if validate_draft(draft).status != "ready_for_route_lookup":
         raise ValueError("Trip conditions are incomplete")
-    if draft.transport != "car" or draft.meal_suggestions:
-        raise ValueError("Development solver requires driving and explicit meal candidates")
+    if draft.transport != "car":
+        raise ValueError("Development solver requires driving")
     checked_lodging_evidence(draft, tuple(request.lodging_options))
     ids = {c.id for c in draft.candidates}
     if {w.candidate_id for w in request.windows} != ids:

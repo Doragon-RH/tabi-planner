@@ -37,7 +37,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   const current = { tripId, revision };
   const eligible = draft.days.length > 0 && draft.transport === "car" &&
     draft.days.slice(0, -1).every((day) => day.overnight?.mode === "undecided" || (day.overnight?.mode === "booked" && day.overnight.location?.latitude != null && day.overnight.location?.longitude != null)) &&
-    !draft.meal_suggestions && draft.candidates.length > 0;
+    draft.candidates.length > 0;
   const rowCount = Object.values(inputs).reduce((sum, rows) => sum + rows.length, 0);
 
   useEffect(() => {
@@ -136,13 +136,13 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
     <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
       <h3 className="font-bold">旅程を計算する（開発用）</h3>
       <p className="text-xs text-slate-600">保存済みの条件で自動車・1案を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
-      {!eligible && <p className="text-sm text-amber-900">自動車・食事自動提案なしの条件と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
+      {!eligible && <p className="text-sm text-amber-900">自動車と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
       {eligible && loaded && !job && <form onSubmit={submit} className="space-y-3">
         <LodgingOptions days={draft.days} region={draft.region} inputs={lodgingInputs} onChange={setLodgingInputs} busy={busy} />
-        <p className="text-xs text-slate-600">候補ごとに訪問可能な日付・営業区間・役割を指定します。各日で昼食と夕食を1回ずつ選びます。評価スコアは0〜100で、昼食・夕食は0です。未入力の日は選択対象になりませんが、休業とは限りません。</p>
+        <p className="text-xs text-slate-600">希望店舗・食事提案を含む各候補の訪問可能日・営業区間・役割を指定します。各日で昼食と夕食を1回ずつ選びます。評価スコアは0〜100で、昼食・夕食は0です。未入力の日は選択対象になりませんが、休業とは限りません。</p>
         {draft.candidates.map((candidate) => {
           const rows = inputs[candidate.id];
           return <fieldset key={candidate.id} className="space-y-2 rounded-lg border border-slate-200 p-3">

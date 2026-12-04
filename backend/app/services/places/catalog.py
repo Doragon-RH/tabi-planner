@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections.abc import Iterable
+from math import asin, cos, radians, sin, sqrt
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -47,6 +48,14 @@ def normalize(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
+def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Straight-line distance for suggestion ranking only; not road distance."""
+    lat_a, lon_a = map(radians, a)
+    lat_b, lon_b = map(radians, b)
+    h = sin((lat_b - lat_a) / 2) ** 2 + cos(lat_a) * cos(lat_b) * sin((lon_b - lon_a) / 2) ** 2
+    return 6371.0 * 2 * asin(sqrt(min(1.0, max(0.0, h))))
+
+
 class PlaceCatalog:
     """Small in-memory catalog for local verification; not a national POI database."""
 
@@ -89,3 +98,45 @@ class PlaceCatalog:
             matches.append((rank, record.catalog_id, record))
         matches.sort(key=lambda item: (item[0], item[1]))
         return [record.model_copy(deep=True) for _, _, record in matches[:limit]]
+
+
+    def meal_suggestions(
+        self,
+        region: str,
+        anchors: tuple[tuple[float, float], ...],
+        excluded_ids: frozenset[str],
+        excluded_points: frozenset[tuple[float, float]],
+        *,
+        limit: int = 10,
+    ) -> list[tuple[CatalogPlace, float | None]]:
+        """Return optional restaurant candidates, without claiming opening or accessibility."""
+        region_query = normalize(region)
+        if not region_query or not 1 <= limit <= 20 or len(anchors) > 20:
+            raise ValueError("Invalid meal suggestion scope")
+        matches: list[tuple[float, str, CatalogPlace, float | None]] = []
+        for place in self._records.values():
+            point = (place.latitude, place.longitude)
+            if (
+                place.is_lodging
+                or place.category != "restaurant"
+                or region_query not in normalize(place.region)
+                or place.catalog_id in excluded_ids
+                or point in excluded_points
+            ):
+                continue
+            distance = min((distance_km(point, anchor) for anchor in anchors), default=None)
+            matches.append(
+                (distance if distance is not None else 0.0, place.catalog_id, place, distance)
+            )
+        matches.sort(key=lambda row: (row[0], row[1]))
+        result: list[tuple[CatalogPlace, float | None]] = []
+        seen_points = set(excluded_points)
+        for _, _, place, distance in matches:
+            point = (place.latitude, place.longitude)
+            if point in seen_points:
+                continue
+            result.append((place.model_copy(deep=True), distance))
+            seen_points.add(point)
+            if len(result) == limit:
+                break
+        return result
