@@ -148,9 +148,7 @@ def exercise_ledger(
                         expect(client.get(access, headers=headers), 503, "ledger unavailable")
                         expect(client.post(jobs, headers=headers, json=payload), 503, "fail closed")
                     finally:
-                        expect(
-                            client.delete(path + "?revision=1", headers=headers), 204, "cleanup"
-                        )
+                        expect(client.delete(path + "?revision=1", headers=headers), 204, "cleanup")
             finally:
                 with admin.transaction():
                     admin.execute("drop schema tabi_billing cascade")
