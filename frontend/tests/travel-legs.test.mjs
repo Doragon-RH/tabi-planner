@@ -39,3 +39,19 @@ test("incomplete, inconsistent and over-budget travel evidence is rejected", () 
   assert.throws(() => presentPlan({ ...plan, travel_legs: [...legs].reverse() }, candidates, days));
   assert.throws(() => presentPlan({ ...plan, travel_legs: legs }, candidates, [{ ...days[0], max_travel_minutes: 24 }]));
 });
+
+test("transit details preserve waiting, line names and unknown transfer counts", () => {
+  const details = { transfers: null, segments: [
+    { mode: "WALK", origin: null, destination: "Station A", depart_at: dateTime("09:02:00"), arrive_at: dateTime("09:05:00"), route_name: null, headsign: null, stay_on_board: null },
+    { mode: "RAIL", origin: "Station A", destination: "Station B", depart_at: dateTime("09:10:00"), arrive_at: dateTime("09:20:00"), route_name: "Fixture line", headsign: "Terminal", stay_on_board: false },
+  ] };
+  const view = presentPlan({ ...plan, travel_legs: [{ ...legs[0], transit_details: details }, legs[1]] }, candidates, days);
+  assert.equal(view.travelSeconds, 1500);
+  assert.equal(view.days[0].legs[0].transit_details, details);
+  for (const bad of [
+    { ...details, transfers: 3 },
+    { ...details, segments: [...details.segments].reverse() },
+    { ...details, segments: details.segments.slice(0, 1) },
+    { ...details, segments: [{ ...details.segments[0], origin: "" }, details.segments[1]] },
+  ]) assert.throws(() => presentPlan({ ...plan, travel_legs: [{ ...legs[0], transit_details: bad }, legs[1]] }, candidates, days));
+});

@@ -4,11 +4,31 @@ import { useState } from "react";
 import { priorityLabels, type Candidate, type TravelDay, type Transport } from "../planning/types";
 import { isCurrentResult, presentPlan, resultMessages, travelMinutes, type SolveResult, type TravelLeg, type TripVersion } from "./presentation";
 
-function TravelLegLine({ leg }: { leg: TravelLeg }) {
+const transitModeLabels: Record<string, string> = {
+  WALK: "徒歩", BUS: "バス", COACH: "長距離バス", RAIL: "鉄道", SUBWAY: "地下鉄",
+  TRAM: "路面電車", MONORAIL: "モノレール", FERRY: "フェリー", AIRPLANE: "航空機",
+  CABLE_CAR: "ケーブルカー", FUNICULAR: "ケーブル鉄道", GONDOLA: "ゴンドラ",
+  TROLLEYBUS: "トロリーバス", TAXI: "タクシー", FLEX: "予約型交通", TRANSIT: "公共交通",
+};
+
+function TravelLegLine({ leg, transport }: { leg: TravelLeg; transport?: Transport | null }) {
+  const details = leg.transit_details;
   return <div className="my-2 border-l-2 border-slate-300 py-1 pl-3 text-xs text-slate-600">
     <p>{leg.origin} → {leg.destination}</p>
     <p>移動 {leg.depart_at.slice(11, 19)}発・{leg.arrive_at.slice(11, 19)}到着見込み ／ {travelMinutes(leg.duration_seconds)}
       {leg.distance_meters === null ? " ／ 移動距離不明" : " ／ 約" + (leg.distance_meters / 1000).toFixed(1) + "km"}</p>
+    {transport === "public_transport" && (details ? <div className="mt-2 rounded-lg bg-slate-50 p-2">
+      <p className="font-medium">{details.transfers === null ? "乗換回数不明" : "乗換 " + details.transfers + "回"}</p>
+      <ol className="mt-2 space-y-2">
+        {details.segments.map((segment, index) => <li key={index} className="border-t border-slate-200 pt-2">
+          <p className="font-medium">{transitModeLabels[segment.mode] ?? segment.mode}{segment.route_name ? " · " + segment.route_name : ""}</p>
+          <p>{segment.depart_at.slice(11, 16)} {segment.origin ?? "地点名不明"} → {segment.arrive_at.slice(11, 16)} {segment.destination ?? "地点名不明"}</p>
+          {segment.headsign && <p>{segment.headsign} 行き</p>}
+          {segment.stay_on_board === true && <p>前の区間と同じ車両（乗車継続）</p>}
+        </li>)}
+      </ol>
+      <p className="mt-2 text-slate-500">時刻表・経路データに基づく案内。区間の間の待ち時間も移動合計に含みます。</p>
+    </div> : leg.duration_seconds > 0 && <p className="mt-1">路線・停留所の詳細は未取得</p>)}
   </div>;
 }
 
@@ -71,7 +91,7 @@ export function ItineraryComparison({ result, candidates, travelDays, transport,
           <ol className="space-y-2">
             {day.visits.map((visit, i) => (
               <li key={visit.candidate_id}>
-                {day.legs && <TravelLegLine leg={day.legs[i]} />}
+                {day.legs && <TravelLegLine leg={day.legs[i]} transport={transport} />}
                 <div className="rounded-lg border border-slate-200 p-3">
                 <p className="text-xs text-slate-600">{visit.arrival.slice(0, 5)}〜{visit.departure.slice(0, 5)}</p>
                 <p className="font-medium">{visit.name}</p>
@@ -80,7 +100,7 @@ export function ItineraryComparison({ result, candidates, travelDays, transport,
               </li>
             ))}
           </ol>
-          {day.legs && <TravelLegLine leg={day.legs[day.legs.length - 1]} />}
+          {day.legs && <TravelLegLine leg={day.legs[day.legs.length - 1]} transport={transport} />}
           {day.legs === null && <p className="text-xs text-slate-500">この保存結果の移動区間データはありません。</p>}
           {day.lodging && <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
             <p className="text-xs">{day.lodging.mode === "booked" ? "予約済み宿泊先（固定）" : "提案宿泊地（未予約）"}</p>

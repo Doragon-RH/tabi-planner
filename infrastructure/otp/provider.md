@@ -14,3 +14,15 @@ OtpProviderはGTFS GraphQLのplanConnectionを使う。出発日時はタイム�
 ## 旅程最適化との接続
 
 ローカルワーカーで保存済みtransport=public_transportを選ぶとOTP_BASE_URLを使用し、時刻依存ネットワークに接続する。自動車のOSRMへのフォールバックはしない。OTPのplanConnectionの開発版API文書では、デフォルトで全公共交通モードと徒歩（直接移動・駅へのアクセス・駅からの移動・乗換）を使用する。現状の問い合わせはその仕様を前提とし、実際のサーバーバージョンは未検証。完全同一座標は移動不要として0秒・0mを返す。ネットワーク生成の上限120問い合わせと30秒の計算期限、再検証の同一期限を維持。実GTFSグラフの構築・ライセンス確認・乗換詳細は別途。
+
+
+## 駅・路線・乗換区間の保存
+
+GTFS GraphQLのItinerary.numberOfTransfersとLeg.mode/from/to/start/end/route/headsign/interlineWithPreviousLegを参照し、最早到着を選択した同じ旅程の詳細だけを使う。区間時刻はestimated.timeがある場合はそれを、ない場合はscheduledTimeを使用し、問い合わせの時刻帯へ正規化する。現在の旅程最適化はJST。利用者の出発指定から最終到着までの経過秒数は従来どおり初期待ち・乗換待ちを含む。
+
+- 求解後の経路再検証で得た詳細をPlan.travel_legs[].transit_detailsへ保存。区間順・時刻範囲・到着一致を再照合し、路線名や停留所名の欠損は推定しない。乗換回数はエンジン提供値のみ。同じ車両を乗り続ける区間は明示する。
+- 1区間12セグメント、各名称120文字の暫定上限。詳細不正・過長の場合は集約された移動時間を維持し、詳細未取得と表示する。子プロセスの応答1MB制限を超える場合は全セグメント詳細を除外して保存する（途中で切らない）。過去の結果も引き続き読める。
+- GraphQLスキーマの参照先: https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/types/Leg
+- https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/types/Itinerary
+- https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/types/LegTime
+- 公式開発版APIの契約に基づいた模擬応答試験。実サーバーのバージョン差や経路グラフの検証、運賃、リアルタイムの保証、実際の乗り場・徒歩詳細・地図経路形状は未対応。

@@ -9,7 +9,14 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from app.services.routing.contracts import Coordinate, RoutingUnavailable, TravelCost
+from app.services.routing.contracts import (
+    MAX_TRANSIT_SEGMENTS,
+    Coordinate,
+    RoutingUnavailable,
+    TransitDetails,
+    TransitSegment,
+    TravelCost,
+)
 
 GraphqlRequest = Callable[[str, dict[str, Any], float], dict[str, Any]]
 
@@ -18,7 +25,16 @@ query Journey($origin: PlanLabeledLocationInput!, $destination: PlanLabeledLocat
               $dateTime: PlanDateTimeInput) {
   planConnection(origin: $origin, destination: $destination, dateTime: $dateTime,
                  first: 8, searchWindow: "PT2H") {
-    edges { node { start end legs { distance } } }
+    edges { node {
+      start end numberOfTransfers
+      legs {
+        distance mode from { name } to { name }
+        start { scheduledTime estimated { time } }
+        end { scheduledTime estimated { time } }
+        route { shortName longName }
+        headsign interlineWithPreviousLeg
+      }
+    } }
     routingErrors { code }
   }
 }
@@ -69,6 +85,70 @@ def instant(value: object) -> datetime:
     return result
 
 
+def leg_instant(value: object) -> datetime:
+    if not isinstance(value, dict):
+        raise ValueError("Missing segment time")
+    estimated = value.get("estimated")
+    if estimated is not None:
+        if not isinstance(estimated, dict):
+            raise ValueError("Invalid estimated time")
+        return instant(estimated.get("time"))
+    return instant(value.get("scheduledTime"))
+
+
+def optional_text(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Invalid transit label")
+    value = value.strip()
+    return value if value and len(value) <= 120 else None
+
+
+def place_name(value: object) -> str | None:
+    return optional_text(value.get("name")) if isinstance(value, dict) else None
+
+
+def transit_details(
+    node: dict[str, Any], departure: datetime, start: datetime, end: datetime
+) -> TransitDetails | None:
+    """Keep aggregate route evidence when optional segment evidence is absent or invalid."""
+    raw = node.get("legs")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_TRANSIT_SEGMENTS:
+        return None
+    segments: list[TransitSegment] = []
+    try:
+        for leg in raw:
+            if not isinstance(leg, dict):
+                raise ValueError("Invalid segment")
+            mode = leg.get("mode")
+            if not isinstance(mode, str):
+                raise ValueError("Missing segment mode")
+            route = leg.get("route")
+            name = None
+            if isinstance(route, dict):
+                name = optional_text(route.get("longName")) or optional_text(route.get("shortName"))
+            segments.append(
+                TransitSegment(
+                    mode=mode,
+                    origin=place_name(leg.get("from")),
+                    destination=place_name(leg.get("to")),
+                    depart_at=leg_instant(leg.get("start")).astimezone(departure.tzinfo),
+                    arrive_at=leg_instant(leg.get("end")).astimezone(departure.tzinfo),
+                    route_name=name,
+                    headsign=optional_text(leg.get("headsign")),
+                    stay_on_board=leg.get("interlineWithPreviousLeg"),
+                )
+            )
+        details = TransitDetails(segments=tuple(segments), transfers=node.get("numberOfTransfers"))
+        if segments[0].depart_at != start:
+            raise ValueError("Segment start differs from itinerary")
+        details.validate_window(departure, end)
+        return details
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 def journey_cost(node: dict[str, Any], departure: datetime) -> TravelCost:
     start = instant(node.get("start"))
     end = instant(node.get("end"))
@@ -92,7 +172,7 @@ def journey_cost(node: dict[str, Any], departure: datetime) -> TravelCost:
             distances.append(float(value))
         else:
             distance = sum(distances, 0.0)
-    return TravelCost(duration, distance)
+    return TravelCost(duration, distance, transit_details(node, departure, start, end))
 
 
 class OtpProvider:

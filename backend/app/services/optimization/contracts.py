@@ -9,6 +9,7 @@ from pydantic import Field
 
 from app.domain.planning import MAX_CANDIDATES, MAX_TRIP_DAYS, DomainModel, Location, TripDraft
 from app.services.planning import validate_draft
+from app.services.routing.contracts import TransitDetails
 
 SolveStatus = Literal["feasible", "infeasible", "no_solution_found", "failed"]
 
@@ -40,6 +41,7 @@ class PlannedTravelLeg(DomainModel):
     arrive_at: datetime
     duration_seconds: float = Field(ge=0, allow_inf_nan=False)
     distance_meters: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    transit_details: TransitDetails | None = None
 
 
 class Plan(DomainModel):
@@ -191,6 +193,10 @@ def validate_travel_legs(draft: TripDraft, plan: Plan) -> None:
                 )
             ):
                 raise ValueError("Travel leg does not match the itinerary")
+            if leg.transit_details is not None:
+                if draft.transport != "public_transport":
+                    raise ValueError("Transit details require public transport")
+                leg.transit_details.validate_window(leg.depart_at, leg.arrive_at)
             total += leg.duration_seconds
             if visit is not None:
                 arrival = datetime.combine(day.date, visit.arrival, tzinfo=jst)

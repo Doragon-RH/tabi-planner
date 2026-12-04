@@ -144,7 +144,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
     <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
       <h3 className="font-bold">旅程を計算する（開発用）</h3>
       <p className="text-xs text-slate-600">保存済みの条件で選択した移動手段の旅程を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
-      {draft.transport === "public_transport" && <p className="text-sm text-amber-900">公共交通（時刻表・開発検証用）：設定済みのOTPと運行日データが必要です。待ち時間を含めて計算します。データ不足や計算上限によって旅程が得られない場合があります。駅名・乗換案内は未対応です。</p>}
+      {draft.transport === "public_transport" && <p className="text-sm text-amber-900">公共交通（時刻表・開発検証用）：設定済みのOTPと運行日データが必要です。待ち時間を含めて計算します。データ不足や計算上限によって旅程が得られない場合があります。経路データに含まれる場合は駅・停留所名と乗換区間を表示します。</p>}
       {!eligible && <p className="text-sm text-amber-900">移動手段と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
