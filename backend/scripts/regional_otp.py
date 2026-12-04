@@ -1,7 +1,6 @@
 """Prepare reviewed local GTFS/OSM inputs and verify scheduled bus legs on local OTP."""
 
 import argparse
-import hashlib
 import json
 import re
 import shutil
