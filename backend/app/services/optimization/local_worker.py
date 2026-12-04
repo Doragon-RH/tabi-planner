@@ -18,7 +18,6 @@ from app.services.routing.contracts import RoutingProvider, RoutingUnavailable
 from app.services.routing.osrm import OsrmProvider
 from app.services.routing.otp import OtpProvider
 
-
 logger = logging.getLogger(__name__)
 QUEUE_FAILURES = (QueueUnavailable, sqlite3.OperationalError)
 MAX_POLL_BACKOFF = 30

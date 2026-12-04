@@ -8,8 +8,8 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from app.domain.planning import DomainModel, TripDraft
-from app.services.optimization.contracts import SolveResult, validate_result
-from app.services.optimization.draft_time_cell import ActivityWindow
+from app.services.optimization.contracts import Plan, SolveResult, validate_result
+from app.services.optimization.draft_time_cell import ActivityWindow, minutes
 from app.services.optimization.jobs import JobState
 from app.services.optimization.stay_meal import (
     MAX_LODGING_OPTIONS,
@@ -17,7 +17,7 @@ from app.services.optimization.stay_meal import (
     checked_lodging_evidence,
     validate_lodging_selection,
 )
-from app.services.optimization.time_cell import Kind
+from app.services.optimization.time_cell import FOOD, Kind
 from app.services.planning import validate_draft
 
 JOB_RETENTION_SECONDS = 7 * 24 * 60 * 60
@@ -104,6 +104,39 @@ def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
     return request.model_copy(update={"windows": ordered, "lodging_options": lodging}, deep=True)
 
 
+def validate_activity_evidence(draft: TripDraft, request: JobRequest, plan: Plan) -> None:
+    """Check that the saved windows admit a valid assignment of activity roles.
+
+    A visit can match more than one role. Keep every reachable meal-count state,
+    rather than greedily assigning the first matching evidence.
+    """
+    for day in draft.days:
+        states: set[tuple[int, int, bool]] = {(0, 0, False)}
+        for visit in (item for item in plan.visits if item.day == day.date):
+            start, end = minutes(visit.arrival), minutes(visit.departure)
+            roles = {
+                evidence.kind
+                for evidence in request.windows
+                if evidence.candidate_id == visit.candidate_id
+                and evidence.day == day.date
+                and evidence.opens <= start < end <= evidence.closes
+            }
+            if not roles:
+                raise ValueError("Visit outside saved activity evidence")
+            next_states: set[tuple[int, int, bool]] = set()
+            for lunch, dinner, previous_food in states:
+                for role in roles:
+                    food = role in FOOD
+                    counts = (lunch + (role == "lunch"), dinner + (role == "dinner"))
+                    if counts[0] <= 1 and counts[1] <= 1 and not (previous_food and food):
+                        next_states.add((*counts, food))
+            states = next_states
+            if not states:
+                raise ValueError("Saved activity roles violate meal constraints")
+        if not any(lunch == dinner == 1 for lunch, dinner, _ in states):
+            raise ValueError("Saved activity roles require exactly one lunch and dinner per day")
+
+
 def validate_job_result(draft: TripDraft, request: JobRequest, result: SolveResult) -> None:
     """Validate against persisted job input, never the worker's mutable copy."""
     if len(result.plans) > request.requested_plans:
@@ -117,6 +150,9 @@ def validate_job_result(draft: TripDraft, request: JobRequest, result: SolveResu
     validate_result(draft, result)
     for plan in result.plans:
         validate_lodging_selection(draft, plan, tuple(request.lodging_options))
+        if plan.travel_legs is None:
+            raise ValueError("Missing travel leg evidence")
+        validate_activity_evidence(draft, request, plan)
 
 
 class WorkerQueue(Protocol):
