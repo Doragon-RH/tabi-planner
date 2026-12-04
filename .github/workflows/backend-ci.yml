@@ -32,20 +32,5 @@ jobs:
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy app
       - run: uv run --locked pytest
-      - name: Build container and verify liveness
-        run: |
-          docker build -t tabi-planner-backend:ci .
-          docker run -d --name tabi-backend-ci -p 127.0.0.1:8080:8080 tabi-planner-backend:ci
-          trap 'docker logs tabi-backend-ci || true; docker rm -f tabi-backend-ci || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health; then
-              exit 0
-            fi
-            if [ "$(docker inspect -f '{{.State.Running}}' tabi-backend-ci)" != "true" ]; then
-              echo "Backend container stopped before becoming ready"
-              exit 1
-            fi
-            sleep 1
-          done
-          echo "Backend container did not become ready"
-          exit 1
+      - name: Build container and verify deployment contract
+        run: sh scripts/container-smoke.sh
