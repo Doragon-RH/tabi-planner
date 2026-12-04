@@ -91,3 +91,8 @@ osmium-toolが必要。元PBFのサイズ上限800MB、切り出し80MB、XML12M
 Regional PBF Verificationは明示実行または同一リポジトリのdevelop向けPRに regional-pbf-verification ラベルを付けた場合だけ、固定配布URLから一回取得する。サイズ・接続・総時間を制限し、自動リトライしない。合成CIでは自作XMLをPBFに変換して同じ処理を実行し、test-onlyを保持する。元データはGitへ登録せず、CI終了時に削除する。実地域での成功は明示実行の結果によって別途記録する。参照整合とRoute/Table一致は道路網全体の完全性や独立した現地精度を保証しない。
 
 参照: https://docs.osmcode.org/osmium/latest/osmium-extract.html 、https://docs.osmcode.org/osmium/latest/osmium-tags-filter.html 、https://docs.osmcode.org/osmium/latest/osmium-fileinfo.html
+
+
+## 公開環境のカタログ境界
+
+preview / production では `PLACE_CATALOG_PATH` と別管理のレビュー済み `PLACE_CATALOG_SHA256` をアプリ作成時に固定する。ファイル全体のSHA-256、サイズ、レコード上限、重複ID、出典・地域、既知の合成データの印を検査し、失敗時は検索・施設参照・食事候補・営業時間取得を503にする。既存OSM/Overtureの初期対応ライセンス表記だけを許容する。ライセンス表記やハッシュは提供元・実在・商用許諾の独立確認を代替しない。運用者が原本・加工・帰属・実際の検索検証をレビューしたdigestだけを環境に指定する。検証済みの不変スナップショットはプロセス内で再利用し、更新は新digestを設定して再起動する。localでは従来どおり合成試験とファイル再読込を許可する。本番データ、公開URL、PostGIS、運用設定は未変更。
