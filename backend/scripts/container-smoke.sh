@@ -6,8 +6,10 @@ name=tabi-backend-ci
 port=19090
 docker build -t "$image" .
 docker run -d --name "$name" -p "127.0.0.1:$port:9090" \
-  -e PORT=9090 -e APP_ENV=production \
-  -e CORS_ORIGINS=https://preview.example.test "$image"
+  -e PORT=9090 -e APP_ENV=production -e K_SERVICE=ci-fixture \
+  -e CORS_ORIGINS=https://preview.example.test \
+  -e LOCAL_OPTIMIZATION_DB=/tmp/jobs.sqlite -e LOCAL_TEST_GRANTS_DB=/tmp/grants.sqlite \
+  -e OLLAMA_BASE_URL=http://127.0.0.1:11434 -e OLLAMA_MODEL=fixture "$image"
 trap 'docker logs "$name" || true; docker rm -f "$name" || true' EXIT
 attempt=0
 until curl --fail --silent --max-time 3 "http://127.0.0.1:$port/health"; do
@@ -30,4 +32,9 @@ if curl --fail --silent -D - -o /dev/null \
   echo "Unexpected CORS permission" >&2
   exit 1
 fi
+test "$(curl --silent -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/v1/trips/11111111-1111-4111-8111-111111111111/optimization-jobs")" = 404
+test "$(curl --silent -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d '{"interests":"fixture"}' "http://127.0.0.1:$port/api/v1/places/recommend")" = 503
+docker exec "$name" sh -c 'test ! -e /tmp/jobs.sqlite && test ! -e /tmp/grants.sqlite'
 echo "Container deployment smoke checks passed"

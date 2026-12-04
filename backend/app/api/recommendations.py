@@ -56,12 +56,16 @@ def configured_recommender() -> OllamaRecommender:
 def create_recommendations_router(
     catalog: Callable[[], PlaceCatalog],
     recommender: Callable[[], OllamaRecommender] = configured_recommender,
+    *,
+    enabled: bool = True,
 ) -> APIRouter:
     router = APIRouter()
     slots = BoundedSemaphore(1)
 
     @router.post("/recommend", response_model=RecommendationResponse)
     def recommend(request: RecommendationInput) -> RecommendationResponse:
+        if not enabled:
+            raise HTTPException(503, "Recommendations are not enabled for public use")
         if not request.interests and not request.region and request.category is None:
             raise HTTPException(422, "Provide a preference, region, or category")
         engine = recommender()

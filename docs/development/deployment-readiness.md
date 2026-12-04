@@ -35,3 +35,23 @@
 - https://cloud.google.com/run/docs/container-contract
 - https://cloud.google.com/run/docs/configuring/max-instances
 - https://developers.cloudflare.com/workers/framework-guides/web-apps/nextjs/
+
+
+## オフライン公開設定チェック
+
+`infrastructure/release-config.example.json` は架空のドメインと公開用キーダミー値を含む設定の見本であり、デプロイ用の実設定ではない。実環境を準備した後にローカルの非コミットファイルにコピーし、Cloudflareのビルド変数とCloud Runの環境変数に合わせて値を置き換える。公開用キー以外の認証情報・秘密鍵・トークンを記載しない。
+
+```sh
+cd backend
+uv run --locked python -m scripts.release_preflight ../infrastructure/release-config.example.json
+```
+
+- develop用はAPP_ENV=preview、main用はAPP_ENV=production。両環境ともHTTPSの正規化されたオリジン（パス・末尾スラッシュなし）を使用し、フロント・API・Supabaseの各オリジンが環境間で重複しないことを確認する。
+- フロントとバックエンドのAPI/Auth接続先・公開用キーが一致し、CORSは対応するフロントの1オリジンのみ、NEXT_PUBLIC_LOCAL_OPTIMIZATION=0。未知の設定項目やsecretキー・旧JWTキーを拒否し、入力値を出力しない。
+- このCLIは設定ファイル内の整合性だけを検査する。実際のクラウド設定、DNS、TLS、IAM、Supabaseプロジェクト所有権・RLS、コスト、キーの有効性、OpenNext互換性は検証しない。別ドメインが同一実体を指していないことも公開前に確認する。
+- Cloud RunがK_SERVICEを注入している場合、APP_ENVの明示的な非local設定を必須とする。未知のAPP_ENV、曖昧なCORSオリジンを起動時に拒否。preview/productionでは、ローカル用設定が混ざっても計算キュー・検証権限・経路診断・Ollama推薦を有効化しない。
+- Supabaseは公開用sb_publishable_キーを使用し、現在のmigrationの明示GRANTとRLSを維持。公開DBのキーや権限は変更しない。
+
+公式参照: https://supabase.com/docs/guides/getting-started/api-keys
+
+まだクラウドの構築、実環境設定やデプロイ・ロールバック・E2Eは行っていない。
