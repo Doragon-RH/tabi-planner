@@ -96,3 +96,8 @@ Regional PBF Verificationは明示実行または同一リポジトリのdevelop
 ## 公開環境のカタログ境界
 
 preview / production では `PLACE_CATALOG_PATH` と別管理のレビュー済み `PLACE_CATALOG_SHA256` をアプリ作成時に固定する。ファイル全体のSHA-256、サイズ、レコード上限、重複ID、出典・地域、既知の合成データの印を検査し、失敗時は検索・施設参照・食事候補・営業時間取得を503にする。既存OSM/Overtureの初期対応ライセンス表記だけを許容する。ライセンス表記やハッシュは提供元・実在・商用許諾の独立確認を代替しない。運用者が原本・加工・帰属・実際の検索検証をレビューしたdigestだけを環境に指定する。検証済みの不変スナップショットはプロセス内で再利用し、更新は新digestを設定して再起動する。localでは従来どおり合成試験とファイル再読込を許可する。本番データ、公開URL、PostGIS、運用設定は未変更。
+
+
+## PostGISへの段階的移行（開発専用draft）
+
+施設をsource・dataset_version・licenseごとの不変スナップショットとして別管理する。元JSONのSHA-256を版IDとして保持し、重複ID・混在ライセンス・上限超過を拒否する。PostGISのgeography(point,4326)とGiST索引を利用し、正規化済み名称・地域・カテゴリ検索、個別ID参照、半径内の直線距離（メートル）検索を試験する。名前検索は既存ファイル版との一致を確認する。距離は道路距離ではない。読み取り専用ロールとインポート専用ロール、非公開スキーマ・RLS・Data APIロール拒否を検証する。SQLはschema-drafts/catalog.sql、正式マイグレーションではない。実CIでは使い捨てローカルDBでトランザクションをロールバックする。合成データは明示的な試験モードでのみ検索できる。既存公開環境の承認済みファイル経路は変更しない。全国向け性能、実地域のDB取り込み、CLI生成の正式migration、advisors、API接続・クラウド運用は後続。参考: https://supabase.com/docs/guides/database/extensions/postgis
