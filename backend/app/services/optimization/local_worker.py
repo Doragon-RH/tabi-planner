@@ -3,8 +3,13 @@
 import logging
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from multiprocessing import get_context
-from multiprocessing.connection import Connection
+from pathlib import Path
+from signal import SIGINT, SIGTERM, signal
+from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic, sleep
 
 from app.core.config import Settings
@@ -21,6 +26,8 @@ from app.services.routing.otp import OtpProvider
 logger = logging.getLogger(__name__)
 QUEUE_FAILURES = (QueueUnavailable, sqlite3.OperationalError)
 MAX_POLL_BACKOFF = 30
+CALCULATION_TIMEOUT = 45
+PROCESS_POLL_SECONDS = 0.25
 
 
 def configured_worker_provider(transport: Transport | None) -> RoutingProvider:
@@ -80,9 +87,12 @@ def encode_result(result: SolveResult) -> bytes:
     return failure.model_dump_json().encode("utf-8")
 
 
-def calculate(claim: Claim, sender: Connection) -> None:
-    with sender:
-        sender.send_bytes(encode_result(solve_claim(claim)))
+def calculate(claim: Claim, destination: Path) -> None:
+    # The parent reads only after a successful child exit. No unbounded pipe receive.
+    # The enclosing TemporaryDirectory is private and deleted after each calculation.
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(encode_result(solve_claim(claim)))
 
 
 def publish_result(store: WorkerQueue, claim: Claim, result: SolveResult) -> None:
@@ -99,37 +109,63 @@ def publish_result(store: WorkerQueue, claim: Claim, result: SolveResult) -> Non
             sleep(2**attempt)
 
 
-def process_one(store: WorkerQueue) -> bool:
+def calculate_in_child(claim: Claim, *, stop: Event | None = None) -> SolveResult:
+    if stop is not None and stop.is_set():
+        return SolveResult(status="failed", detail="Worker shutdown interrupted calculation")
+    deadline = monotonic() + CALCULATION_TIMEOUT
+    with TemporaryDirectory(prefix="tabi-worker-result-") as directory:
+        destination = Path(directory) / "result.json"
+        child = get_context("spawn").Process(target=calculate, args=(claim, destination))
+        try:
+            child.start()
+            while child.is_alive():
+                if stop is not None and stop.is_set():
+                    return SolveResult(
+                        status="failed", detail="Worker shutdown interrupted calculation"
+                    )
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    return SolveResult(status="no_solution_found", detail="Hard worker timeout")
+                child.join(timeout=min(PROCESS_POLL_SECONDS, remaining))
+            if child.exitcode == 0:
+                with destination.open("rb") as stream:
+                    raw = stream.read(MAX_RESULT_BYTES + 1)
+                if len(raw) <= MAX_RESULT_BYTES:
+                    return SolveResult.model_validate_json(raw)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if child.pid is not None:
+                if child.is_alive():
+                    child.kill()
+                child.join(timeout=1)
+                if child.is_alive():
+                    # Do not continue claiming jobs if a previous child cannot be stopped.
+                    raise RuntimeError("Optimization child could not be stopped")
+                child.close()
+    return SolveResult(status="failed", detail="Worker process failed")
+
+
+def process_one(store: WorkerQueue, *, stop: Event | None = None) -> bool:
+    if stop is not None and stop.is_set():
+        return False
     claim = store.claim_next()
     if claim is None:
         return False
-    context = get_context("spawn")
-    receiver, sender = context.Pipe(duplex=False)
-    child = context.Process(target=calculate, args=(claim, sender))
-    result = SolveResult(status="failed", detail="Worker process failed")
+    result = calculate_in_child(claim, stop=stop)
     try:
-        child.start()
-        sender.close()
-        if receiver.poll(45):
-            result = SolveResult.model_validate_json(receiver.recv_bytes(MAX_RESULT_BYTES))
+        # On shutdown make one bounded publication attempt; never re-run a calculation.
+        if stop is not None and stop.is_set():
+            store.finish(claim, result)
         else:
-            result = SolveResult(status="no_solution_found", detail="Hard worker timeout")
-    except (EOFError, OSError, ValueError):
-        pass
-    finally:
-        sender.close()
-        receiver.close()
-        if child.pid is not None:
-            child.join(timeout=1)
-            if child.is_alive():
-                child.kill()
-                child.join()
-    try:
-        publish_result(store, claim, result)
+            publish_result(store, claim, result)
     except ValueError:
         try:
             failure = SolveResult(status="failed", detail="Invalid solver result")
-            publish_result(store, claim, failure)
+            if stop is not None and stop.is_set():
+                store.finish(claim, failure)
+            else:
+                publish_result(store, claim, failure)
         except JobConflict:
             pass
     except JobConflict:
@@ -137,19 +173,26 @@ def process_one(store: WorkerQueue) -> bool:
     return True
 
 
-def run_worker(store: WorkerQueue) -> None:
+def run_worker(store: WorkerQueue, *, stop: Event | None = None) -> None:
     """Recover polling after a queue outage without replaying an ambiguous claim or finish."""
     delay = 1
     unavailable = False
-    while True:
+
+    def wait(seconds: int) -> None:
+        if stop is None:
+            sleep(seconds)
+        else:
+            stop.wait(seconds)
+
+    while stop is None or not stop.is_set():
         try:
-            processed = process_one(store)
+            processed = process_one(store) if stop is None else process_one(store, stop=stop)
         except (QueueUnavailable, sqlite3.OperationalError, JobConflict):
             # A lost commit acknowledgement can leave an active lease. Do not
             # requeue that job; normal lease expiry handles abandoned claims.
             logger.warning("Optimization queue unavailable; retrying in %d seconds", delay)
             unavailable = True
-            sleep(delay)
+            wait(delay)
             delay = min(delay * 2, MAX_POLL_BACKOFF)
             continue
         if unavailable:
@@ -157,7 +200,24 @@ def run_worker(store: WorkerQueue) -> None:
             unavailable = False
         delay = 1
         if not processed:
-            sleep(1)
+            wait(1)
+
+
+@contextmanager
+def shutdown_event() -> Iterator[Event]:
+    """Install only in the main worker process, not when importing the module."""
+    stop = Event()
+
+    def request_stop(*_: object) -> None:
+        stop.set()
+
+    previous_term = signal(SIGTERM, request_stop)
+    previous_int = signal(SIGINT, request_stop)
+    try:
+        yield stop
+    finally:
+        signal(SIGTERM, previous_term)
+        signal(SIGINT, previous_int)
 
 
 def main() -> None:
@@ -165,7 +225,8 @@ def main() -> None:
     if store is None:
         raise SystemExit("Configure a local SQLite or PostgreSQL optimization queue")
     logging.basicConfig(level=logging.INFO)
-    run_worker(store)
+    with shutdown_event() as stop:
+        run_worker(store, stop=stop)
 
 
 if __name__ == "__main__":
