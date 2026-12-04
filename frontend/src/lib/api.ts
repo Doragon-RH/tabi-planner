@@ -1,3 +1,5 @@
+import type { DraftValidation, TripDraft } from "@/features/planning/types";
+
 export type HealthResponse = {
   status: "ok";
   service: string;
@@ -25,4 +27,27 @@ export async function getHealth(): Promise<HealthResponse> {
     throw new Error("Unexpected API response");
   }
   return { status: "ok", service: result.service };
+}
+
+export async function validateTrip(draft: TripDraft): Promise<DraftValidation> {
+  const response = await fetch(apiBaseUrl + "/api/v1/planning/validate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(draft),
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status === 422) {
+    throw new Error("入力形式を確認してください。緯度・経度は両方指定し、滞在時間などは範囲内の値にしてください。");
+  }
+  if (!response.ok) throw new Error("APIとの通信に失敗しました。バックエンドの起動を確認してください。");
+  const result: DraftValidation = await response.json();
+  if (
+    !result ||
+    !["needs_input", "ready_for_route_lookup"].includes(result.status) ||
+    !Array.isArray(result.issues) ||
+    !Array.isArray(result.effective_candidates) ||
+    !result.priority_counts
+  ) throw new Error("APIの応答形式が正しくありません。");
+  return result;
 }
