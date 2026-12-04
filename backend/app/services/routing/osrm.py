@@ -101,9 +101,7 @@ class OsrmProvider:
             raise RoutingUnavailable("OSRM returned malformed route")
         return parse_cost(route.get("duration"), route.get("distance"))
 
-    def matrix(
-        self, points: Sequence[Coordinate]
-    ) -> tuple[tuple[TravelCost | None, ...], ...]:
+    def matrix(self, points: Sequence[Coordinate]) -> tuple[tuple[TravelCost | None, ...], ...]:
         size = len(points)
         if not 2 <= size <= self._max_points:
             raise ValueError("invalid OSRM matrix size")

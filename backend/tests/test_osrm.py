@@ -22,9 +22,7 @@ def provider(data: dict[str, Any], urls: list[str]) -> OsrmProvider:
 
 def test_route_uses_longitude_first_and_seconds_meters() -> None:
     urls: list[str] = []
-    osrm = provider(
-        {"code": "Ok", "routes": [{"duration": 240.5, "distance": 1234}]}, urls
-    )
+    osrm = provider({"code": "Ok", "routes": [{"duration": 240.5, "distance": 1234}]}, urls)
     assert osrm.route(ORIGIN, DESTINATION, DEPARTURE) == TravelCost(240.5, 1234)
     assert "/route/v1/driving/135.0000000,35.0000000;" in urls[0]
 
@@ -55,9 +53,9 @@ def test_invalid_matrix_and_cost_rejected() -> None:
             [ORIGIN, DESTINATION]
         )
     with pytest.raises(RoutingUnavailable):
-        provider(
-            {"code": "Ok", "routes": [{"duration": -1, "distance": 5}]}, []
-        ).route(ORIGIN, DESTINATION, DEPARTURE)
+        provider({"code": "Ok", "routes": [{"duration": -1, "distance": 5}]}, []).route(
+            ORIGIN, DESTINATION, DEPARTURE
+        )
 
 
 def test_coordinate_and_configuration_validation() -> None:
