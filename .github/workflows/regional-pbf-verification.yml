@@ -3,6 +3,11 @@ name: Regional PBF Verification
 # Explicit opt-in: a large public distribution file, never a routine CI download.
 on:
   workflow_dispatch:
+    inputs:
+      verify_transit:
+        description: "Also verify the audited Megurin GTFS in real OTP"
+        type: boolean
+        default: false
   pull_request:
     branches: [develop]
     types: [labeled]
@@ -18,12 +23,16 @@ jobs:
   reviewed-extract:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.label.name == 'regional-pbf-verification' &&
+      ((github.event.label.name == 'regional-pbf-verification' ||
+        github.event.label.name == 'regional-transit-verification') &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       LATEST_URL: https://download.geofabrik.de/asia/japan/kanto/kanto-latest.osm.pbf
+      OTP_IMAGE: docker.io/opentripplanner/opentripplanner:2.10.0
+      FEED_URL: https://api-public.odpt.org/api/v4/files/odpt/TokyoTaitoCity/megurinCCBY40.zip?date=current
+      CATALOG_URL: https://ckan.odpt.org/ja/dataset/tokyo_taito_city_megurin_ccby40
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -74,9 +83,50 @@ jobs:
             sleep 1
           done
           exit 1
+      - name: Fetch the reviewed GTFS and prepare a separate full bus-region graph
+        if: ${{ inputs.verify_transit || github.event.label.name == 'regional-transit-verification' }}
+        working-directory: backend
+        run: |
+          docker rm -f tabi-osrm-pbf-ci
+          curl --fail --silent --show-error --location --max-redirs 2 \
+            --proto '=https' --proto-redir '=https' --connect-timeout 10 \
+            --max-time 60 --max-filesize 20000000 --output "$RUNNER_TEMP/megurin.zip" "$FEED_URL"
+          today=$(TZ=Asia/Tokyo date +%F)
+          tomorrow=$(TZ=Asia/Tokyo date -d "$today + 1 day" +%F)
+          uv run --locked python -m scripts.regional_otp prepare \
+            --pbf "$RUNNER_TEMP/kanto.osm.pbf" --feed "$RUNNER_TEMP/megurin.zip" \
+            --directory "$RUNNER_TEMP/regional-otp" --date "$today" --date "$tomorrow" \
+            --osm-source-url "$SOURCE_URL" --gtfs-source-url "$CATALOG_URL" \
+            --gtfs-license-evidence "$CATALOG_URL (CC BY 4.0; 台東区コミュニティバス)"
+          chmod -R a+rX "$RUNNER_TEMP/regional-otp"
+      - name: Build and start loopback-only regional OTP
+        if: ${{ inputs.verify_transit || github.event.label.name == 'regional-transit-verification' }}
+        run: |
+          docker pull "$OTP_IMAGE"
+          docker run --rm --user "$(id -u):$(id -g)" -e JAVA_TOOL_OPTIONS=-Xmx2g \
+            --mount "type=bind,source=$RUNNER_TEMP/regional-otp,target=/var/opentripplanner" \
+            "$OTP_IMAGE" --build --save
+          docker run --rm -d --name tabi-otp-region-ci -p 127.0.0.1:18080:8080 \
+            -e JAVA_TOOL_OPTIONS=-Xmx2g \
+            --mount "type=bind,source=$RUNNER_TEMP/regional-otp,target=/var/opentripplanner,readonly" \
+            "$OTP_IMAGE" --load --serve
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 3 -H 'Content-Type: application/json' \
+              -d '{"query":"{ __typename }"}' http://127.0.0.1:18080/otp/gtfs/v1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify actual regional bus segments against the audited feed
+        if: ${{ inputs.verify_transit || github.event.label.name == 'regional-transit-verification' }}
+        working-directory: backend
+        run: uv run --locked python -m scripts.regional_otp verify --directory "$RUNNER_TEMP/regional-otp"
       - name: Cleanup
         if: always()
         run: |
           docker rm -f tabi-osrm-pbf-ci || true
-          rm -rf "$RUNNER_TEMP/regional-pbf" "$RUNNER_TEMP/kanto.osm.pbf"
+          docker logs tabi-otp-region-ci || true
+          docker rm -f tabi-otp-region-ci || true
+          rm -rf "$RUNNER_TEMP/regional-pbf" "$RUNNER_TEMP/kanto.osm.pbf" "$RUNNER_TEMP/regional-otp" "$RUNNER_TEMP/megurin.zip"
 
