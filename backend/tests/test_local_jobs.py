@@ -156,6 +156,7 @@ def test_authenticated_job_api(tmp_path: Path, grant_mode: str) -> None:
     trips = TripStore("https://fixture.example", "sb_publishable_test", request=rows)
     jobs = LocalJobStore(tmp_path / "jobs.sqlite")
     app = FastAPI()
+
     def grants(owner_id: UUID, trip_id: UUID) -> tuple[PaidGrant, ...]:
         if grant_mode == "none":
             return ()
