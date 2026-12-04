@@ -37,6 +37,7 @@ def read_snapshot(directory: Path, *, synthetic: bool = False) -> tuple[bytes, C
         or report.get("output_bytes") != len(raw)
         or report.get("input_bytes") != len(xml)
         or report.get("accepted") != len(snapshot.records)
+        or first.source != "osm"
         or report.get("source") != "osm"
         or report.get("region") != REGION
         or report.get("dataset_version") != first.dataset_version
@@ -56,6 +57,7 @@ def read_snapshot(directory: Path, *, synthetic: bool = False) -> tuple[bytes, C
         provenance = PbfProvenance(**evidence)
         if (
             provenance.synthetic
+            or first.license not in {"ODbL-1.0", "ODbL 1.0"}
             or provenance.snapshot_at != first.dataset_version
             or provenance.source_url != report.get("source_url")
             or report.get("license_reference") != "https://www.openstreetmap.org/copyright"
