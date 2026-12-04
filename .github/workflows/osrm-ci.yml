@@ -3,10 +3,10 @@ name: OSRM Integration CI
 on:
   pull_request:
     branches: [main, develop]
-    paths: ["infrastructure/osrm/**", "backend/app/services/routing/**", "backend/scripts/osrm_smoke.py", ".github/workflows/osrm-ci.yml"]
+    paths: ["infrastructure/osrm/**", "backend/app/services/routing/**", "backend/scripts/osrm_smoke.py", "backend/scripts/regional_osm.py", ".github/workflows/osrm-ci.yml"]
   push:
     branches: [main, develop]
-    paths: ["infrastructure/osrm/**", "backend/app/services/routing/**", "backend/scripts/osrm_smoke.py", ".github/workflows/osrm-ci.yml"]
+    paths: ["infrastructure/osrm/**", "backend/app/services/routing/**", "backend/scripts/osrm_smoke.py", "backend/scripts/regional_osm.py", ".github/workflows/osrm-ci.yml"]
   workflow_dispatch:
 
 permissions:
@@ -44,8 +44,26 @@ jobs:
       - name: Verify real Route and Table responses
         working-directory: backend
         run: uv run --locked python -m scripts.osrm_smoke
+      - name: Exercise regional verifier with explicitly synthetic input
+        run: |
+          docker rm -f tabi-osrm-ci
+          (cd backend && uv run --locked python -m scripts.regional_osm prepare --input ../infrastructure/osrm/fixtures/synthetic-region.osm --synthetic-fixture --directory "$RUNNER_TEMP/synthetic-region")
+          sh infrastructure/osrm/build-graph.sh "$RUNNER_TEMP/synthetic-region" regional.osm
+          docker run --rm -d --name tabi-osrm-region-ci -p 127.0.0.1:15000:5000 \
+            --mount "type=bind,source=$RUNNER_TEMP/synthetic-region,target=/data,readonly" \
+            ghcr.io/project-osrm/osrm-backend:v26.9.0-debian osrm-routed --algorithm mld /data/regional.osrm
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 'http://127.0.0.1:15000/nearest/v1/driving/139.770,35.709'; then
+              (cd backend && uv run --locked python -m scripts.regional_osm verify --directory "$RUNNER_TEMP/synthetic-region")
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - name: Cleanup
         if: always()
         run: |
           docker logs tabi-osrm-ci || true
           docker rm -f tabi-osrm-ci || true
+          docker logs tabi-osrm-region-ci || true
+          docker rm -f tabi-osrm-region-ci || true

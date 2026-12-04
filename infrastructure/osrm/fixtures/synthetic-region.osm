@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fixture only. No actual roads or facilities. -->
+<osm version="0.6" generator="tabi-planner-test">
+  <note>Synthetic development fixture; not OSM data</note>
+  <meta osm_base="2027-01-01T00:00:00Z"/>
+  <node id="1" lat="35.709" lon="139.770" version="1">
+    <tag k="name" v="Fixture Cafe"/><tag k="amenity" v="cafe"/>
+  </node>
+  <node id="2" lat="35.709" lon="139.774" version="1">
+    <tag k="name" v="Fixture Museum"/><tag k="tourism" v="museum"/>
+  </node>
+  <node id="3" lat="35.713" lon="139.774" version="1">
+    <tag k="name" v="Fixture Hotel"/><tag k="tourism" v="hotel"/>
+  </node>
+  <node id="4" lat="35.713" lon="139.770" version="1"/>
+  <way id="100" version="1">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+    <tag k="highway" v="residential"/><tag k="name" v="Synthetic Loop"/><tag k="maxspeed" v="30"/>
+  </way>
+  <way id="101" version="1">
+    <nd ref="1"/><nd ref="3"/>
+    <tag k="highway" v="residential"/><tag k="name" v="Synthetic Connector"/><tag k="maxspeed" v="30"/>
+  </way>
+</osm>
