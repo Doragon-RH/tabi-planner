@@ -47,7 +47,7 @@ def model_keys(data: dict[str, Any], mode: SelectionMode) -> list[str]:
     message = data["message"]
     if not isinstance(message, dict) or not isinstance(message.get("content"), str):
         raise ValueError("missing structured message")
-    if mode == "short_code":
+    if mode in {"short_code", "guarded_short_code"}:
         return [
             item.choice for item in ShortChoices.model_validate_json(message["content"]).suggestions
         ]
