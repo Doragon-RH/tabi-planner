@@ -9,7 +9,8 @@ from app.domain.planning import Transport
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.draft_time_cell import DraftTimeCellSolver
 from app.services.optimization.jobs import JobConflict
-from app.services.optimization.local_jobs import Claim, LocalJobStore, configured_local_jobs
+from app.services.optimization.local_jobs import configured_local_jobs
+from app.services.optimization.queue_contracts import Claim, WorkerQueue
 from app.services.routing.contracts import RoutingProvider, RoutingUnavailable
 from app.services.routing.osrm import OsrmProvider
 from app.services.routing.otp import OtpProvider
@@ -77,7 +78,7 @@ def calculate(claim: Claim, sender: Connection) -> None:
         sender.send_bytes(encode_result(solve_claim(claim)))
 
 
-def process_one(store: LocalJobStore) -> bool:
+def process_one(store: WorkerQueue) -> bool:
     claim = store.claim_next()
     if claim is None:
         return False
@@ -105,7 +106,10 @@ def process_one(store: LocalJobStore) -> bool:
     try:
         store.finish(claim, result)
     except ValueError:
-        store.finish(claim, SolveResult(status="failed", detail="Invalid solver result"))
+        try:
+            store.finish(claim, SolveResult(status="failed", detail="Invalid solver result"))
+        except JobConflict:
+            pass
     except JobConflict:
         pass  # An expired lease must never overwrite a newer state.
     return True
