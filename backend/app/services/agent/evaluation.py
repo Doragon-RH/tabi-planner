@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.domain.planning import Category
+from app.services.agent.preference_gate import narrowed_candidates
 from app.services.agent.recommendations import (
     ChatRequest,
     OllamaRecommender,
@@ -124,7 +125,12 @@ def evaluate_case(
         excluded_ids=case.excluded,
     )
     shortlist = {place.catalog_id for place in candidates}
-    keys = selection_keys(candidates, selection_mode)
+    model_candidates = (
+        narrowed_candidates(case.interests, candidates)
+        if selection_mode == "guarded_short_code"
+        else candidates
+    )
+    keys = selection_keys(model_candidates, selection_mode)
     raw_unknown = raw_duplicates = calls = 0
 
     def observed(url: str, body: dict[str, Any], limit: float) -> dict[str, Any]:
@@ -223,7 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument(
-        "--selection-mode", choices=["catalog_id", "short_code"], default="catalog_id"
+        "--selection-mode",
+        choices=["catalog_id", "short_code", "guarded_short_code"],
+        default="catalog_id",
     )
     args = parser.parse_args(argv)
     try:

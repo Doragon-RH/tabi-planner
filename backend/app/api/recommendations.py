@@ -49,6 +49,8 @@ def configured_recommender() -> OllamaRecommender:
     model = os.environ.get("OLLAMA_MODEL", "")
     mode = os.environ.get("OLLAMA_SELECTION_MODE", "catalog_id")
     try:
+        if mode == "guarded_short_code":
+            return OllamaRecommender(url, model, selection_mode="guarded_short_code")
         if mode == "short_code":
             return OllamaRecommender(url, model, selection_mode="short_code")
         if mode != "catalog_id":

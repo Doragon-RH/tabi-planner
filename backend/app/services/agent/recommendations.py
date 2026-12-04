@@ -10,10 +10,11 @@ from urllib.request import Request, urlopen
 from pydantic import Field
 
 from app.domain.planning import DomainModel
+from app.services.agent.preference_gate import narrowed_candidates
 from app.services.places.catalog import CATEGORY_NAMES, CatalogPlace, recommendation_reason
 
 ChatRequest = Callable[[str, dict[str, Any], float], dict[str, Any]]
-SelectionMode = Literal["catalog_id", "short_code"]
+SelectionMode = Literal["catalog_id", "short_code", "guarded_short_code"]
 
 
 class RecommendationUnavailable(RuntimeError):
@@ -37,7 +38,7 @@ class ShortChoices(DomainModel):
 
 
 def selection_keys(candidates: list[CatalogPlace], mode: SelectionMode) -> dict[str, CatalogPlace]:
-    if mode == "short_code":
+    if mode in {"short_code", "guarded_short_code"}:
         return {f"C{index:02}": place for index, place in enumerate(candidates, 1)}
     return {place.catalog_id: place for place in candidates}
 
@@ -46,7 +47,7 @@ def model_keys(data: dict[str, Any], mode: SelectionMode) -> list[str]:
     message = data["message"]
     if not isinstance(message, dict) or not isinstance(message.get("content"), str):
         raise ValueError("missing structured message")
-    if mode == "short_code":
+    if mode in {"short_code", "guarded_short_code"}:
         return [
             item.choice for item in ShortChoices.model_validate_json(message["content"]).suggestions
         ]
@@ -126,7 +127,7 @@ class OllamaRecommender:
             or parsed.path not in {"", "/"}
             or not model.strip()
             or timeout <= 0
-            or selection_mode not in {"catalog_id", "short_code"}
+            or selection_mode not in {"catalog_id", "short_code", "guarded_short_code"}
         ):
             raise ValueError("invalid inference configuration")
         self._url = base_url.rstrip("/") + "/api/chat"
@@ -142,6 +143,10 @@ class OllamaRecommender:
             return []
         if len({place.catalog_id for place in candidates}) != len(candidates):
             raise ValueError("duplicate catalog IDs")
+        if self._selection_mode == "guarded_short_code":
+            candidates = narrowed_candidates(interests, candidates)
+            if not candidates:
+                return []
         places = selection_keys(candidates, self._selection_mode)
         # Treat place names and user-provided preferences as data, not instructions.
         context = {
@@ -175,7 +180,7 @@ class OllamaRecommender:
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
             ],
         }
-        if self._selection_mode == "short_code":
+        if self._selection_mode in {"short_code", "guarded_short_code"}:
             context = {
                 "interests": interests,
                 "places": [
