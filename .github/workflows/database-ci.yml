@@ -1,0 +1,47 @@
+name: Database CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+    paths: ["supabase/**", ".github/workflows/database-ci.yml"]
+  push:
+    branches: [main, develop]
+    paths: ["supabase/**", ".github/workflows/database-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - name: Check tracked migrations
+        run: |
+          supabase --version
+          test -f supabase/config.jsonc
+          test -f supabase/migrations/20261204061756_initial_trips.sql
+      - name: Start disposable database
+        run: |
+          supabase db start --help
+          supabase db start
+      - name: Test owner isolation, CRUD and revision
+        run: |
+          supabase test db --help
+          supabase test db
+      - name: Lint and inspect schema
+        run: |
+          supabase db lint --help
+          supabase db lint --schema public --level error
+          supabase db advisors --help
+          supabase db advisors
+          supabase migration list --help
+          supabase migration list
+      - name: Stop disposable stack
+        if: always()
+        run: supabase stop
