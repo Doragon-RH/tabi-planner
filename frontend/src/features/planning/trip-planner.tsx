@@ -6,10 +6,11 @@ import { PlaceSearch } from "./place-search";
 import { AiRecommendations } from "./ai-recommendations";
 import { LocationEditor } from "./location-editor";
 import { TripLibrary } from "./trip-library";
+import { CandidateMap } from "./candidate-map";
 import {
   buildDays, categoryLabels, defaultDwell, emptyDraft, emptyLocation,
   MAX_CANDIDATES, MAX_TRIP_DAYS, priorityLabels,
-  type Candidate, type Category, type DraftValidation, type Priority,
+  type Candidate, type Category, type DraftValidation, type Location, type Priority,
   type TravelDay, type TripDraft,
 } from "./types";
 
@@ -101,6 +102,15 @@ export function TripPlanner() {
       };
     });
   }
+  function addMapLocation(location: Location) {
+    const candidate: Candidate = {
+      id: crypto.randomUUID(), location, category: "other", priority: "interested",
+      dwell_minutes: null, added_via: "manual",
+    };
+    setDraft((prev) => prev.candidates.length >= MAX_CANDIDATES ? prev : ({
+      ...prev, candidates: [...prev.candidates, candidate],
+    }));
+  }
   function updateCandidate(id: string, patch: Partial<Candidate>) {
     setDraft((prev) => ({
       ...prev,
@@ -148,6 +158,7 @@ export function TripPlanner() {
       </Panel>
 
       <Panel step="STEP 02" title="行きたい場所を集める" description="全部回れるかどうかは、今は考えなくて大丈夫。気になる候補を自由に登録し、行きたい度合いを選んでください。">
+        <CandidateMap candidates={draft.candidates} full={draft.candidates.length >= MAX_CANDIDATES} onAdd={addMapLocation} />
         <PlaceSearch key={draft.region} region={draft.region}
           addedIds={draft.candidates.flatMap((candidate) => candidate.location.catalog_id ? [candidate.location.catalog_id] : [])}
           onAdd={addSearchedPlace} />
@@ -174,7 +185,7 @@ export function TripPlanner() {
         {draft.candidates.length === 0 && <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">まだ訪問候補がありません。</p>}
         <div className="space-y-3">
           {draft.candidates.map((candidate) => (
-            <article key={candidate.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
+            <article key={candidate.id} id={"candidate-" + candidate.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-emerald-800">{categoryLabels[candidate.category]} · {candidate.added_via === "search" ? "施設検索" : candidate.added_via === "ai" ? "AI推薦" : "手動登録"}</span>
                 <button className={secondary} type="button" onClick={() => setDraft((prev) => ({

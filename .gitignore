@@ -43,3 +43,6 @@ data/
 # Browser tests
 frontend/test-results/
 frontend/playwright-report/
+
+# MapLibre generated browser worker assets
+frontend/public/maplibre/
