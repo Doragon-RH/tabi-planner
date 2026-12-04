@@ -1,8 +1,9 @@
-import type { Candidate } from "../planning/types";
+import type { Candidate, Location, TravelDay } from "../planning/types";
 
 export type PlannedVisit = { candidate_id: string; day: string; arrival: string; departure: string };
 export type ExcludedCandidate = { candidate_id: string; reason: string | null };
-export type Plan = { visits: PlannedVisit[]; excluded: ExcludedCandidate[] };
+export type PlannedLodging = { day: string; location: Location; mode: "booked" | "suggested"; source?: string | null };
+export type Plan = { visits: PlannedVisit[]; excluded: ExcludedCandidate[]; lodging?: PlannedLodging[] };
 export type SolveResult = {
   status: "feasible" | "infeasible" | "no_solution_found" | "failed";
   plans: Plan[];
@@ -27,7 +28,7 @@ function seconds(clock: string): number {
 export type NamedVisit = PlannedVisit & { name: string; priority: Candidate["priority"] };
 export type NamedExclusion = ExcludedCandidate & { name: string; priority: Candidate["priority"] };
 
-export function presentPlan(plan: Plan, candidates: Candidate[]) {
+export function presentPlan(plan: Plan, candidates: Candidate[], travelDays?: TravelDay[]) {
   const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   const seen = new Set<string>();
   function get(id: string): Candidate {
@@ -49,8 +50,40 @@ export function presentPlan(plan: Plan, candidates: Candidate[]) {
   if (seen.size !== byId.size || byId.size !== candidates.length) {
     throw new Error("Incomplete plan candidate partition");
   }
-  const days = Array.from(new Set(visits.map((visit) => visit.day))).sort().map((day) => ({
+  const stays = new Map<string, PlannedLodging>();
+  for (const stay of plan.lodging ?? []) {
+    const location = stay.location;
+    if (stays.has(stay.day) || !location?.name?.trim() || location.latitude == null ||
+        location.longitude == null || !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude) ||
+        Math.abs(location.latitude) > 90 || Math.abs(location.longitude) > 180 ||
+        !["booked", "suggested"].includes(stay.mode) || (stay.mode === "suggested" && !stay.source?.trim())) {
+      throw new Error("Invalid lodging result");
+    }
+    if (travelDays) {
+      const night = travelDays.find((day) => day.date === stay.day)?.overnight;
+      if (!night) throw new Error("Unexpected lodging date");
+      if (night.mode === "booked" && (stay.mode !== "booked" ||
+          night.location?.name !== location.name || night.location.latitude !== location.latitude ||
+          night.location.longitude !== location.longitude ||
+          (night.location.catalog_id ?? null) !== (location.catalog_id ?? null))) {
+        throw new Error("Booked lodging changed");
+      }
+      if (night.mode === "undecided" && stay.mode !== "suggested") throw new Error("Unexpected lodging mode");
+    }
+    stays.set(stay.day, stay);
+  }
+  if (travelDays) {
+    for (const day of travelDays) {
+      if (day.overnight?.mode === "undecided" && !stays.has(day.date)) throw new Error("Missing suggested lodging");
+      // Previously persisted results may predate the lodging field. A saved booked location is fixed.
+      if (day.overnight?.mode === "booked" && day.overnight.location && !stays.has(day.date)) {
+        stays.set(day.date, { day: day.date, location: day.overnight.location, mode: "booked" });
+      }
+    }
+  }
+  const days = Array.from(new Set([...visits.map((visit) => visit.day), ...stays.keys()])).sort().map((day) => ({
     day,
+    lodging: stays.get(day),
     visits: visits.filter((visit) => visit.day === day).sort((a, b) => seconds(a.arrival) - seconds(b.arrival)),
   }));
   for (const day of days) {

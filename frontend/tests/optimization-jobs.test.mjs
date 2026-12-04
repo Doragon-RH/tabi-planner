@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeJob, buildEvidence, buildTripEvidence, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
+import { activeJob, buildEvidence, buildTripEvidence, buildLodgingEvidence, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
 
 const candidates = [
   { id: "a", category: "restaurant", location: { name: "昼食" } },
@@ -47,4 +47,17 @@ test("multiple day evidence keeps dates and prevents duplicate windows", () => {
   assert.throws(() => buildTripEvidence(candidates, dates, { ...rows, a: [rows.a[0]] }), /2027-04-02/);
   assert.throws(() => buildTripEvidence(candidates, dates, { ...rows, c: [...rows.c, rows.c[0]] }), /重複/);
   assert.throws(() => buildTripEvidence(candidates, dates, { ...rows, c: [{ ...rows.c[0], day: "2027-04-03" }] }));
+});
+
+test("undecided lodging requires explicit, unique, sourced options", () => {
+  const days = [
+    { date: "2027-04-01", overnight: { mode: "undecided", location: null } },
+    { date: "2027-04-02", overnight: null },
+  ];
+  const row = { location: { name: "宿泊エリアA", latitude: 35, longitude: 135 }, source: "fixture" };
+  assert.deepEqual(buildLodgingEvidence(days, { [days[0].date]: [row] }), [{ day: days[0].date, ...row }]);
+  assert.throws(() => buildLodgingEvidence(days, {}), /宿泊候補/);
+  assert.throws(() => buildLodgingEvidence(days, { [days[0].date]: [row, row] }), /重複/);
+  assert.throws(() => buildLodgingEvidence(days, { [days[0].date]: [{ ...row, source: "" }] }));
+  assert.throws(() => buildLodgingEvidence(days, { [days[1].date]: [row] }));
 });

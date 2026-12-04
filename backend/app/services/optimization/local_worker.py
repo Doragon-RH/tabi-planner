@@ -17,7 +17,10 @@ def calculate(claim: Claim, sender: Connection) -> None:
         try:
             provider = OsrmProvider(os.environ.get("OSRM_BASE_URL", ""), timeout=5)
             solver = DraftTimeCellSolver(
-                claim.draft, tuple(w.window() for w in claim.request.windows), provider
+                claim.draft,
+                tuple(w.window() for w in claim.request.windows),
+                provider,
+                lodging_options=tuple(claim.request.lodging_options),
             )
             result = solver.solve(claim.draft, max_plans=1, deadline=monotonic() + 30)
         except Exception:

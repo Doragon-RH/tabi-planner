@@ -1,4 +1,4 @@
-"""Optional Gurobi MILP for static time-cell inputs with fixed daily endpoints."""
+"""Optional Gurobi MILP for static time-cell inputs with consistent daily endpoints."""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -89,32 +89,44 @@ class TripResult:
     objective: float | None = None
     gap: float | None = None
     detail: str | None = None
+    endpoints: tuple[tuple[str, str], ...] = ()
 
 
-def solve_days(
-    days: tuple[DayInput, ...],
+def solve_day_choices(
+    choices: tuple[tuple[DayInput, ...], ...],
     *,
     required_sites: frozenset[str] = frozenset(),
     time_limit: float = 30,
     mip_gap: float = 0.01,
 ) -> TripResult:
-    """Optimize all daily paths together; visit a physical site at most once per trip."""
-    if not days or not isfinite(time_limit) or time_limit <= 0 or not 0 <= mip_gap <= 1:
+    """Choose one daily path and matching overnight endpoints in one MILP."""
+    if not choices or not isfinite(time_limit) or time_limit <= 0 or not 0 <= mip_gap <= 1:
         raise ValueError("invalid solver settings")
-    if any(a.destination != b.origin for a, b in zip(days, days[1:], strict=False)):
-        raise ValueError("daily endpoints do not connect")
-    sites = {a.site for day in days for a in day.activities}
+    if any(not variants for variants in choices):
+        raise ValueError("empty daily endpoint choices")
+    sites = {a.site for variants in choices for day in variants for a in day.activities}
     if not required_sites <= sites:
         raise ValueError("mandatory site has no activity")
     deadline = monotonic() + time_limit
-    networks: list[Network] = []
-    for day in days:
-        if monotonic() >= deadline:
-            return TripResult("no_solution_found", detail="Time limit building networks")
-        network = build_network(day)
-        if not network.arcs:
+    paths: list[tuple[int, DayInput, Network]] = []
+    groups: list[list[int]] = []
+    for i, variants in enumerate(choices):
+        group: list[int] = []
+        seen_endpoints: set[tuple[str, str]] = set()
+        for day in variants:
+            if monotonic() >= deadline:
+                return TripResult("no_solution_found", detail="Time limit building networks")
+            endpoint = (day.origin, day.destination)
+            if endpoint in seen_endpoints:
+                raise ValueError("duplicate daily endpoint choice")
+            seen_endpoints.add(endpoint)
+            network = build_network(day)
+            if network.arcs:
+                group.append(len(paths))
+                paths.append((i, day, network))
+        if not group:
             return TripResult("infeasible", detail="A day has no source-to-sink path")
-        networks.append(network)
+        groups.append(group)
     try:
         gp = import_module("gurobipy")
     except ImportError:
@@ -124,18 +136,32 @@ def solve_days(
         with gp.Model("TimeIndexedTouristTrip") as model:
             model.Params.OutputFlag = 0
             model.Params.MIPGap = mip_gap
-            keys = [(i, j) for i, network in enumerate(networks) for j in range(len(network.arcs))]
+            keys = [
+                (p, j) for p, (_, _, network) in enumerate(paths) for j in range(len(network.arcs))
+            ]
             x = model.addVars(keys, vtype=gp.GRB.BINARY, name="x")
+            z = model.addVars(len(paths), vtype=gp.GRB.BINARY, name="day_path")
             model.setObjective(
                 gp.quicksum(
-                    (a.score - day.penalty_per_minute * day.slot * a.travel) * x[i, j]
-                    for i, (day, network) in enumerate(zip(days, networks, strict=True))
+                    (a.score - day.penalty_per_minute * day.slot * a.travel) * x[p, j]
+                    for p, (_, day, network) in enumerate(paths)
                     for j, a in enumerate(network.arcs)
                 ),
                 gp.GRB.MAXIMIZE,
             )
+            for group in groups:
+                model.addConstr(gp.quicksum(z[p] for p in group) == 1)
+            for left, right in zip(groups, groups[1:], strict=False):
+                locations = {paths[p][1].destination for p in left} | {
+                    paths[p][1].origin for p in right
+                }
+                for location in locations:
+                    model.addConstr(
+                        gp.quicksum(z[p] for p in left if paths[p][1].destination == location)
+                        == gp.quicksum(z[p] for p in right if paths[p][1].origin == location)
+                    )
             trip_sites: dict[str, list[tuple[int, int]]] = defaultdict(list)
-            for i, (day, network) in enumerate(zip(days, networks, strict=True)):
+            for p, (_, day, network) in enumerate(paths):
                 if monotonic() >= deadline:
                     return TripResult("no_solution_found", detail="Time limit building model")
                 outgoing: dict[Node, list[int]] = defaultdict(list)
@@ -150,42 +176,39 @@ def solve_days(
                 for v in nodes:
                     rhs = 1 if v == SOURCE else -1 if v == network.sink else 0
                     model.addConstr(
-                        gp.quicksum(x[i, j] for j in outgoing[v])
-                        - gp.quicksum(x[i, j] for j in incoming[v])
-                        == rhs
+                        gp.quicksum(x[p, j] for j in outgoing[v])
+                        - gp.quicksum(x[p, j] for j in incoming[v])
+                        == rhs * z[p]
                     )
                 daily_sites: dict[str, list[int]] = defaultdict(list)
                 for a in day.activities:
                     indices = by_activity[a.id]
                     daily_sites[a.site].extend(indices)
-                    trip_sites[a.site].extend((i, j) for j in indices)
+                    trip_sites[a.site].extend((p, j) for j in indices)
                     if a.mandatory:
-                        model.addConstr(gp.quicksum(x[i, j] for j in indices) == 1)
+                        model.addConstr(gp.quicksum(x[p, j] for j in indices) == z[p])
                 for site in day.required_sites:
-                    model.addConstr(gp.quicksum(x[i, j] for j in daily_sites[site]) == 1)
+                    model.addConstr(gp.quicksum(x[p, j] for j in daily_sites[site]) == z[p])
                 for kind in ("lunch", "dinner"):
                     model.addConstr(
                         gp.quicksum(
-                            x[i, j]
+                            x[p, j]
                             for a in day.activities
                             if a.kind == kind
                             for j in by_activity[a.id]
                         )
-                        == 1
+                        == z[p]
                     )
                 if day.max_travel_minutes is not None:
                     model.addConstr(
                         gp.quicksum(
-                            a.travel * day.slot * x[i, j] for j, a in enumerate(network.arcs)
+                            a.travel * day.slot * x[p, j] for j, a in enumerate(network.arcs)
                         )
-                        <= day.max_travel_minutes
+                        <= day.max_travel_minutes * z[p]
                     )
-            for site, trip_indices in trip_sites.items():
-                expr = gp.quicksum(x[day_i, arc_j] for day_i, arc_j in trip_indices)
-                if site in required_sites:
-                    model.addConstr(expr == 1)
-                else:
-                    model.addConstr(expr <= 1)
+            for site in sites:
+                expr = gp.quicksum(x[path_i, arc_j] for path_i, arc_j in trip_sites[site])
+                model.addConstr(expr == 1 if site in required_sites else expr <= 1)
             remaining = deadline - monotonic()
             if remaining <= 0:
                 return TripResult("no_solution_found", detail="Time limit before optimization")
@@ -197,21 +220,50 @@ def solve_days(
                 if model.Status in (gp.GRB.TIME_LIMIT, gp.GRB.INTERRUPTED):
                     return TripResult("no_solution_found", detail="No incumbent found")
                 return TripResult("failed", detail="Unexpected solver status")
-            results = tuple(
-                decode(day, network, [a for j, a in enumerate(network.arcs) if x[i, j].X > 0.5])
-                for i, (day, network) in enumerate(zip(days, networks, strict=True))
-            )
+            results: list[DayResult] = []
+            endpoints: list[tuple[str, str]] = []
+            for group in groups:
+                selected = [p for p in group if z[p].X > 0.5]
+                if len(selected) != 1:
+                    raise ValueError("Invalid daily path selection")
+                p = selected[0]
+                _, day, network = paths[p]
+                endpoints.append((day.origin, day.destination))
+                results.append(
+                    decode(day, network, [a for j, a in enumerate(network.arcs) if x[p, j].X > 0.5])
+                )
+            if any(a[1] != b[0] for a, b in zip(endpoints, endpoints[1:], strict=False)):
+                raise ValueError("Disconnected lodging selection")
             visited = [v.site for result in results for v in result.visits]
             if len(set(visited)) != len(visited) or not required_sites <= set(visited):
                 raise ValueError("Trip-wide visit constraints violated")
             return TripResult(
                 "feasible",
-                results,
+                tuple(results),
                 sum(result.objective or 0 for result in results),
                 float(model.MIPGap),
+                endpoints=tuple(endpoints),
             )
     except (gp.GurobiError, ValueError):
         return TripResult("failed", detail="Solver or solution validation failed")
+
+
+def solve_days(
+    days: tuple[DayInput, ...],
+    *,
+    required_sites: frozenset[str] = frozenset(),
+    time_limit: float = 30,
+    mip_gap: float = 0.01,
+) -> TripResult:
+    """Compatibility entry point for fixed overnight locations."""
+    if any(a.destination != b.origin for a, b in zip(days, days[1:], strict=False)):
+        raise ValueError("daily endpoints do not connect")
+    return solve_day_choices(
+        tuple((day,) for day in days),
+        required_sites=required_sites,
+        time_limit=time_limit,
+        mip_gap=mip_gap,
+    )
 
 
 def solve_day(day: DayInput, *, time_limit: float = 30, mip_gap: float = 0.01) -> DayResult:

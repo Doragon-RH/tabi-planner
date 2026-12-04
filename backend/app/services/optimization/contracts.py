@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.domain.planning import DomainModel, TripDraft
+from app.domain.planning import DomainModel, Location, TripDraft
 from app.services.planning import validate_draft
 
 SolveStatus = Literal["feasible", "infeasible", "no_solution_found", "failed"]
@@ -24,9 +24,17 @@ class ExcludedCandidate(DomainModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class PlannedLodging(DomainModel):
+    day: date
+    location: Location
+    mode: Literal["booked", "suggested"]
+    source: str | None = Field(default=None, max_length=500)
+
+
 class Plan(DomainModel):
     visits: list[PlannedVisit]
     excluded: list[ExcludedCandidate]
+    lodging: list[PlannedLodging] = Field(default_factory=list)
 
 
 class SolveResult(DomainModel):
@@ -52,6 +60,19 @@ def validate_result(draft: TripDraft, result: SolveResult) -> None:
     signatures: set[tuple[tuple[date, UUID, time, time], ...]] = set()
 
     for plan in result.plans:
+        nights: set[date] = set()
+        for stay in plan.lodging:
+            night = days.get(stay.day)
+            if night is None or night.overnight is None or stay.day in nights:
+                raise ValueError("Unexpected or duplicate lodging date")
+            nights.add(stay.day)
+            if stay.location.latitude is None or stay.location.longitude is None:
+                raise ValueError("Lodging coordinates are unresolved")
+            if night.overnight.mode == "booked":
+                if stay.mode != "booked" or stay.location != night.overnight.location:
+                    raise ValueError("Booked lodging changed")
+            elif stay.mode != "suggested" or not stay.source:
+                raise ValueError("Suggested lodging requires source evidence")
         included = {visit.candidate_id for visit in plan.visits}
         excluded = {item.candidate_id for item in plan.excluded}
         if len(included) != len(plan.visits) or len(excluded) != len(plan.excluded):

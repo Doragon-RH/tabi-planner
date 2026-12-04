@@ -12,13 +12,19 @@ from app.domain.planning import Location, TripDraft
 from app.services.optimization.contracts import (
     ExcludedCandidate,
     Plan,
+    PlannedLodging,
     PlannedVisit,
     SolveResult,
     validate_result,
 )
 from app.services.optimization.route_verification import coordinate, verify_plan_timing
+from app.services.optimization.stay_meal import (
+    LodgingEvidence,
+    checked_lodging_evidence,
+    validate_lodging_selection,
+)
 from app.services.optimization.time_cell import Activity, DayInput, Kind
-from app.services.optimization.time_cell_gurobi import solve_days
+from app.services.optimization.time_cell_gurobi import solve_day_choices
 from app.services.planning import validate_draft
 from app.services.routing.contracts import (
     Coordinate,
@@ -57,13 +63,19 @@ def local_clock(value: int) -> time:
     return time(value // 60, value % 60)
 
 
-def prepare_trip(
+def prepare_choices(
     draft: TripDraft,
     windows: tuple[ActivityWindow, ...],
     provider: StaticMatrixProvider,
     *,
     deadline: float,
-) -> tuple[tuple[DayInput, ...], dict[str, UUID], frozenset[str]]:
+    lodging_options: tuple[LodgingEvidence, ...] = (),
+) -> tuple[
+    tuple[tuple[DayInput, ...], ...],
+    dict[str, UUID],
+    frozenset[str],
+    dict[tuple[date, str], PlannedLodging],
+]:
     readiness = validate_draft(draft)
     if readiness.status != "ready_for_route_lookup":
         raise InputUnavailable("Trip draft is incomplete")
@@ -71,8 +83,10 @@ def prepare_trip(
         raise InputUnavailable("Only static driving is supported")
     if draft.meal_suggestions:
         raise InputUnavailable("Automatic meal candidate generation is not connected")
-    if any(day.overnight is not None and day.overnight.mode != "booked" for day in draft.days):
-        raise InputUnavailable("All overnight lodging must be fixed")
+    try:
+        lodging = checked_lodging_evidence(draft, lodging_options)
+    except ValueError as exc:
+        raise InputUnavailable(str(exc)) from exc
     assert draft.start_location is not None and draft.end_location is not None
 
     points: list[Coordinate] = []
@@ -85,22 +99,25 @@ def prepare_trip(
             points.append(point)
         return site_by_point[point]
 
-    origin = site(draft.start_location)
+    origins: tuple[str, ...] = (site(draft.start_location),)
     final = site(draft.end_location)
-    boundaries: list[tuple[int, int, str, str]] = []
+    boundaries: list[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = []
+    stays: dict[tuple[date, str], PlannedLodging] = {}
     for day in draft.days:
         assert day.activity_start is not None and day.activity_end is not None
         start, end = minutes(day.activity_start), minutes(day.activity_end)
         end = start + (end - start) // 15 * 15
         if end <= start:
             raise InputUnavailable("Activity window is shorter than one 15-minute cell")
+        destinations: tuple[str, ...]
         if day.overnight is None:
-            destination = final
+            destinations = (final,)
         else:
-            assert day.overnight.location is not None
-            destination = site(day.overnight.location)
-        boundaries.append((start, end, origin, destination))
-        origin = destination
+            destinations = tuple(site(stay.location) for stay in lodging[day.date])
+            for destination, stay in zip(destinations, lodging[day.date], strict=True):
+                stays[day.date, destination] = stay
+        boundaries.append((start, end, origins, destinations))
+        origins = destinations
 
     sites = {c.id: site(c.location) for c in draft.candidates}
     catalog_ids = [c.location.catalog_id for c in draft.candidates if c.location.catalog_id]
@@ -161,20 +178,37 @@ def prepare_trip(
     }
     return (
         tuple(
-            DayInput(
-                start,
-                end,
-                origin,
-                destination,
-                tuple(activities[day.date]),
-                travel,
-                max_travel_minutes=day.max_travel_minutes,
+            tuple(
+                DayInput(
+                    start,
+                    end,
+                    origin,
+                    destination,
+                    tuple(activities[day.date]),
+                    travel,
+                    max_travel_minutes=day.max_travel_minutes,
+                )
+                for origin in origins
+                for destination in destinations
             )
-            for day, (start, end, origin, destination) in zip(draft.days, boundaries, strict=True)
+            for day, (start, end, origins, destinations) in zip(draft.days, boundaries, strict=True)
         ),
         mapping,
         required,
+        stays,
     )
+
+
+def prepare_trip(
+    draft: TripDraft,
+    windows: tuple[ActivityWindow, ...],
+    provider: StaticMatrixProvider,
+    *,
+    deadline: float,
+) -> tuple[tuple[DayInput, ...], dict[str, UUID], frozenset[str]]:
+    """Compatibility entry point for fixed overnight locations."""
+    days, mapping, required, _ = prepare_choices(draft, windows, provider, deadline=deadline)
+    return tuple(day[0] for day in days), mapping, required
 
 
 def prepare(
@@ -199,10 +233,13 @@ class DraftTimeCellSolver:
         draft: TripDraft,
         windows: tuple[ActivityWindow, ...],
         provider: StaticMatrixProvider,
+        *,
+        lodging_options: tuple[LodgingEvidence, ...] = (),
     ) -> None:
         self._draft = draft.model_copy(deep=True)
         self._windows = windows
         self._provider = provider
+        self._lodging_options = tuple(option.model_copy(deep=True) for option in lodging_options)
 
     def solve(self, draft: TripDraft, *, max_plans: int, deadline: float) -> SolveResult:
         if draft != self._draft:
@@ -210,8 +247,12 @@ class DraftTimeCellSolver:
         if max_plans < 1:
             return SolveResult(status="failed", detail="Invalid plan count")
         try:
-            days, mapping, required = prepare_trip(
-                draft, self._windows, self._provider, deadline=deadline
+            days, mapping, required, stays = prepare_choices(
+                draft,
+                self._windows,
+                self._provider,
+                deadline=deadline,
+                lodging_options=self._lodging_options,
             )
         except InputUnavailable as exc:
             return SolveResult(status="failed", detail=str(exc))
@@ -222,7 +263,7 @@ class DraftTimeCellSolver:
         remaining = deadline - monotonic()
         if remaining <= 0:
             return SolveResult(status="no_solution_found", detail="Preparation deadline exceeded")
-        solved = solve_days(days, required_sites=required, time_limit=remaining)
+        solved = solve_day_choices(days, required_sites=required, time_limit=remaining)
         if solved.status != "feasible":
             return SolveResult(status=solved.status, detail=solved.detail)
         if monotonic() >= deadline:
@@ -240,6 +281,11 @@ class DraftTimeCellSolver:
         included = {v.candidate_id for v in visits}
         plan = Plan(
             visits=visits,
+            lodging=[
+                stays[day.date, destination]
+                for day, (_, destination) in zip(draft.days, solved.endpoints, strict=True)
+                if day.overnight is not None
+            ],
             excluded=[
                 ExcludedCandidate(candidate_id=c.id)
                 for c in draft.candidates
@@ -248,6 +294,7 @@ class DraftTimeCellSolver:
         )
         result = SolveResult(status="feasible", plans=[plan])
         validate_result(draft, result)
+        validate_lodging_selection(draft, plan, self._lodging_options)
         verification = verify_plan_timing(draft, plan, self._provider)
         if monotonic() >= deadline:
             return SolveResult(status="no_solution_found", detail="Verification deadline exceeded")

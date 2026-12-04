@@ -8,6 +8,7 @@ on:
       - "backend/tests/test_time_cell.py"
       - "backend/tests/test_draft_time_cell.py"
       - "backend/tests/test_multi_day_time_cell.py"
+      - "backend/tests/test_lodging_choice.py"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
       - ".github/workflows/gurobi-development-ci.yml"
@@ -37,4 +38,4 @@ jobs:
       - name: Run tiny synthetic MILP tests (development and evaluation only)
         run: >-
           uv run --no-sync pytest -v tests/test_time_cell.py
-          tests/test_draft_time_cell.py tests/test_multi_day_time_cell.py
+          tests/test_draft_time_cell.py tests/test_multi_day_time_cell.py tests/test_lodging_choice.py

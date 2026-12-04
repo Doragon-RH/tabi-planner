@@ -16,6 +16,12 @@ from app.domain.planning import DomainModel, TripDraft
 from app.services.optimization.contracts import SolveResult, validate_result
 from app.services.optimization.draft_time_cell import ActivityWindow
 from app.services.optimization.jobs import JobConflict, JobNotFound, JobState
+from app.services.optimization.stay_meal import (
+    MAX_LODGING_OPTIONS,
+    LodgingEvidence,
+    checked_lodging_evidence,
+    validate_lodging_selection,
+)
 from app.services.optimization.time_cell import Kind
 from app.services.planning import validate_draft
 
@@ -47,6 +53,9 @@ class JobRequest(DomainModel):
     revision: int = Field(ge=1)
     requested_plans: int = Field(default=1, ge=1, le=3)
     windows: list[ActivityEvidence] = Field(min_length=1, max_length=300)
+    lodging_options: list[LodgingEvidence] = Field(
+        default_factory=list, max_length=MAX_LODGING_OPTIONS
+    )
 
 
 class JobView(DomainModel):
@@ -70,8 +79,7 @@ def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
         raise ValueError("Trip conditions are incomplete")
     if draft.transport != "car" or draft.meal_suggestions:
         raise ValueError("Development solver requires driving and explicit meal candidates")
-    if any(day.overnight and day.overnight.mode != "booked" for day in draft.days):
-        raise ValueError("All overnight lodging must be fixed")
+    checked_lodging_evidence(draft, tuple(request.lodging_options))
     ids = {c.id for c in draft.candidates}
     if {w.candidate_id for w in request.windows} != ids:
         raise ValueError("Every candidate needs explicit activity evidence")
@@ -90,7 +98,10 @@ def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
         request.windows,
         key=lambda w: (str(w.candidate_id), w.kind, w.opens, w.closes, w.day),
     )
-    return request.model_copy(update={"windows": ordered}, deep=True)
+    lodging = sorted(
+        request.lodging_options, key=lambda item: (item.day, item.location.model_dump_json())
+    )
+    return request.model_copy(update={"windows": ordered, "lodging_options": lodging}, deep=True)
 
 
 class LocalJobStore:
@@ -162,7 +173,8 @@ class LocalJobStore:
                 (str(owner), str(trip), request.revision),
             ).fetchone()
             if prior is not None:
-                if prior["request"] != payload or prior["draft"] != snapshot:
+                prior_request = JobRequest.model_validate_json(prior["request"])
+                if prior_request != request or prior["draft"] != snapshot:
                     raise JobConflict("Save a new revision before changing calculation input")
                 return self._view(prior)
             if db.execute(
@@ -263,6 +275,9 @@ class LocalJobStore:
             if len(result.plans) > 1:
                 raise ValueError("Too many plans")
             validate_result(draft, result)
+            request = JobRequest.model_validate_json(row["request"])
+            for plan in result.plans:
+                validate_lodging_selection(draft, plan, tuple(request.lodging_options))
             state = "failed" if result.status == "failed" else "completed"
             db.execute(
                 "UPDATE jobs SET state=?, result=?, lease=NULL WHERE id=?",
