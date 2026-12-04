@@ -36,7 +36,7 @@ export function LocationEditor({ label, value, onChange }: {
               onChange={(e) => patch(editLocationCoordinate(location, "longitude", e.target.value === "" ? null : e.target.valueAsNumber))} />
           </label>
         </div>
-        <p className="mt-1">施設検索による自動取得は今後対応します。手入力する場合は両方を指定してください。場所の名称を変更すると、以前の位置情報は解除されます。</p>
+        <p className="mt-1">施設検索で登録した地点は位置情報が入力されています。手入力する場合は両方を指定してください。場所の名称を変更すると、以前の位置情報は解除されます。</p>
       </details>
     </div>
   );

@@ -8,6 +8,7 @@ import { AiRecommendations } from "./ai-recommendations";
 import { LocationEditor } from "./location-editor";
 import { TripLibrary } from "./trip-library";
 import { CandidateMap } from "./candidate-map";
+import { candidateConflicts, coordinatesResolved } from "./candidate-conflicts";
 import {
   buildDays, categoryLabels, defaultDwell, emptyDraft, emptyLocation,
   MAX_CANDIDATES, MAX_TRIP_DAYS, priorityLabels,
@@ -46,6 +47,7 @@ export function TripPlanner() {
   const snapshot = JSON.stringify(draft);
   const result = validation?.snapshot === snapshot ? validation.result : null;
   const errorMessage = error?.snapshot === snapshot ? error.message : null;
+  const conflicts = candidateConflicts(draft.candidates);
   const counts = {
     must: draft.candidates.filter((c) => c.priority === "must").length,
     want: draft.candidates.filter((c) => c.priority === "want").length,
@@ -186,6 +188,7 @@ export function TripPlanner() {
             </div>
           ))}
         </div>
+        {conflicts.size > 0 && <p role="status" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">同じ施設IDまたは同じ座標の候補があります。現在の計算モデルでは別々に計算できないため、候補を確認してください。入力は自動削除しません。</p>}
         {draft.candidates.length === 0 && <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">まだ訪問候補がありません。</p>}
         <div className="space-y-3">
           {draft.candidates.map((candidate) => (
@@ -196,6 +199,9 @@ export function TripPlanner() {
                   ...prev, candidates: prev.candidates.filter((c) => c.id !== candidate.id),
                 }))}>削除</button>
               </div>
+              {conflicts.get(candidate.id)?.has("catalog") && <p className="text-xs text-amber-900">同じ施設IDの候補があります。</p>}
+              {conflicts.get(candidate.id)?.has("coordinates") && <p className="text-xs text-amber-900">同じ座標の候補があります。別施設の可能性もあるため確認してください。</p>}
+              {!coordinatesResolved(candidate.location) && <p className="text-xs text-amber-900">位置情報未確定：候補は保持されます。経路計算前に緯度・経度を設定してください。</p>}
               <LocationEditor label="候補地" value={candidate.location}
                 onChange={(location) => updateCandidate(candidate.id, { location: location ?? emptyLocation() })} />
               <div className="grid gap-3 sm:grid-cols-3">
