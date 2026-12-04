@@ -82,8 +82,6 @@ def prepare_choices(
         raise InputUnavailable("Trip draft is incomplete")
     if draft.transport != "car":
         raise InputUnavailable("Only static driving is supported")
-    if draft.meal_suggestions:
-        raise InputUnavailable("Automatic meal candidate generation is not connected")
     try:
         lodging = checked_lodging_evidence(draft, lodging_options)
     except ValueError as exc:

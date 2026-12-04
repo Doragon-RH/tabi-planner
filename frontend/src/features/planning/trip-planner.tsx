@@ -3,6 +3,7 @@
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { validateTrip, type SearchPlace } from "@/lib/api";
 import { PlaceSearch } from "./place-search";
+import { MealSuggestions } from "./meal-suggestions";
 import { AiRecommendations } from "./ai-recommendations";
 import { LocationEditor } from "./location-editor";
 import { TripLibrary } from "./trip-library";
@@ -84,11 +85,14 @@ export function TripPlanner() {
     }));
     setNewName("");
   }
-  function addSearchedPlace(place: SearchPlace, source: "search" | "ai" = "search") {
+  function addSearchedPlace(place: SearchPlace, source: "search" | "ai" | "meal_suggestion" = "search") {
     const id = crypto.randomUUID();
     setDraft((prev) => {
       if (prev.candidates.length >= MAX_CANDIDATES ||
-          prev.candidates.some((candidate) => candidate.location.catalog_id === place.catalog_id)) return prev;
+          (source === "meal_suggestion" && (!prev.meal_suggestions || place.category !== "restaurant")) ||
+          prev.candidates.some((candidate) => candidate.location.catalog_id === place.catalog_id ||
+            (source === "meal_suggestion" && candidate.location.latitude === place.latitude &&
+              candidate.location.longitude === place.longitude))) return prev;
       return {
         ...prev,
         candidates: [...prev.candidates, {
@@ -187,7 +191,7 @@ export function TripPlanner() {
           {draft.candidates.map((candidate) => (
             <article key={candidate.id} id={"candidate-" + candidate.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-emerald-800">{categoryLabels[candidate.category]} · {candidate.added_via === "search" ? "施設検索" : candidate.added_via === "ai" ? "AI推薦" : "手動登録"}</span>
+                <span className="text-xs font-medium text-emerald-800">{categoryLabels[candidate.category]} · {candidate.added_via === "search" ? "施設検索" : candidate.added_via === "ai" ? "AI推薦" : candidate.added_via === "meal_suggestion" ? "食事提案" : "手動登録"}</span>
                 <button className={secondary} type="button" onClick={() => setDraft((prev) => ({
                   ...prev, candidates: prev.candidates.filter((c) => c.id !== candidate.id),
                 }))}>削除</button>
@@ -240,6 +244,8 @@ export function TripPlanner() {
           <LocationEditor label="出発地点" value={draft.start_location} onChange={(location) => update({ start_location: location })} />
           <LocationEditor label="最終到着地点" value={draft.end_location} onChange={(location) => update({ end_location: location })} />
         </div>
+        {draft.meal_suggestions && <MealSuggestions key={draft.region} draft={draft}
+          onAdd={(place) => addSearchedPlace(place, "meal_suggestion")} />}
         {draft.date_start && draft.date_end && draft.days.length === 0 && (
           <p className="mt-4 text-sm font-medium text-amber-900">旅行期間は1〜{MAX_TRIP_DAYS}日で設定してください（開発用の暫定上限）。</p>
         )}

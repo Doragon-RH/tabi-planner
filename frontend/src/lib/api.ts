@@ -59,6 +59,7 @@ export type SearchPlace = {
   latitude: number;
   longitude: number;
   category: import("@/features/planning/types").Category;
+  is_lodging?: boolean;
   region: string;
   source: string;
   dataset_version: string;
@@ -88,6 +89,33 @@ export async function searchLodging(query: string, region: string, signal: Abort
   if (response.status === 503) throw new Error("宿泊施設データが未設定です。手動登録をご利用ください。");
   if (!response.ok) throw new Error("宿泊施設検索に失敗しました。");
   return checkedLodgingCatalog(await response.json());
+}
+
+export type MealPoint = { latitude: number; longitude: number };
+export type MealSuggestionInput = {
+  region: string; anchors: MealPoint[]; excluded_ids: string[]; excluded_points: MealPoint[];
+};
+export type MealSuggestion = { place: SearchPlace; straight_line_km: number | null };
+export async function suggestMeals(input: MealSuggestionInput, signal: AbortSignal): Promise<MealSuggestion[]> {
+  const response = await fetch(apiBaseUrl + "/api/v1/places/meal-suggestions", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input), cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (response.status === 503) throw new Error("施設データが未設定です。食事候補を手動登録してください。");
+  if (!response.ok) throw new Error("食事候補の取得に失敗しました。");
+  const data: { suggestions: MealSuggestion[] } = await response.json();
+  if (!Array.isArray(data.suggestions) || data.suggestions.length > 10 ||
+      data.suggestions.some(({ place, straight_line_km }) => !place ||
+        place.category !== "restaurant" || place.is_lodging === true ||
+        typeof place.catalog_id !== "string" || !place.catalog_id ||
+        typeof place.name !== "string" || !place.name.trim() ||
+        !Number.isFinite(place.latitude) || Math.abs(place.latitude) > 90 ||
+        !Number.isFinite(place.longitude) || Math.abs(place.longitude) > 180 ||
+        (straight_line_km !== null && (!Number.isFinite(straight_line_km) || straight_line_km < 0)))) {
+    throw new Error("食事候補の応答形式が不正です。");
+  }
+  return data.suggestions;
 }
 
 export type SuggestedPlace = SearchPlace & { reason: string };

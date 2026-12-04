@@ -59,12 +59,16 @@ def fixture() -> tuple[TripDraft, JobRequest]:
     return draft, request
 
 
-def test_queue_persists_and_prevents_duplicate_execution(tmp_path: Path) -> None:
+@pytest.mark.parametrize("meal_suggestions", [False, True])
+def test_queue_persists_and_prevents_duplicate_execution(
+    tmp_path: Path, meal_suggestions: bool
+) -> None:
     path = tmp_path / "jobs.sqlite"
     first = LocalJobStore(path)
     second = LocalJobStore(path)
     owner, trip = uuid4(), uuid4()
     draft, request = fixture()
+    draft.meal_suggestions = meal_suggestions
     queued = first.submit(owner, trip, draft, request)
     assert second.submit(owner, trip, draft, request) == queued
     claim = second.claim_next()

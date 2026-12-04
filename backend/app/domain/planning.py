@@ -51,7 +51,7 @@ class VisitCandidate(DomainModel):
     category: Category = "other"
     priority: Priority = "interested"
     dwell_minutes: int | None = Field(default=None, ge=5, le=720)
-    added_via: Literal["manual", "search", "ai"] = "manual"
+    added_via: Literal["manual", "search", "ai", "meal_suggestion"] = "manual"
 
 
 class Lodging(DomainModel):

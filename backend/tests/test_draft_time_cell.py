@@ -131,9 +131,11 @@ def test_unsupported_transport_and_deadline() -> None:
     assert provider.calls == 0
 
 
-def test_real_worker_with_gurobi() -> None:
+@pytest.mark.parametrize("meal_suggestions", [False, True])
+def test_real_worker_with_gurobi(meal_suggestions: bool) -> None:
     pytest.importorskip("gurobipy")
     draft, windows = fixture()
+    draft.meal_suggestions = meal_suggestions
     store = InMemoryJobStore()
     owner, trip = uuid4(), uuid4()
     job = submit_authorized(

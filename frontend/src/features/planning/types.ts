@@ -13,7 +13,7 @@ export type Candidate = {
   category: Category;
   priority: Priority;
   dwell_minutes: number | null;
-  added_via: "manual" | "search" | "ai";
+  added_via: "manual" | "search" | "ai" | "meal_suggestion";
 };
 export type Lodging = { mode: "booked" | "undecided"; location: Location | null };
 export type TravelDay = {
