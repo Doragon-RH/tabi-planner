@@ -15,7 +15,7 @@ Dockerを使用しない場合:
 
 ```sh
 cd backend
-uv sync
+uv sync --locked
 uv run uvicorn app.main:app --reload --port 8080
 ```
 
@@ -26,11 +26,11 @@ uv run uvicorn app.main:app --reload --port 8080
 ```sh
 cd frontend
 cp .env.example .env.local
-npm install
+npm ci
 npm run dev
 ```
 
-http://localhost:3000 で開発画面を開き、「API接続を確認」を押す。
+http://localhost:3000 で旅行計画の開発画面を開き、候補や旅行条件を入力して「旅行条件を確認」を押す。画面下部の開発者向けメニューからAPIの疎通も確認できる。
 APIのOpenAPI UIはローカル環境のみ http://localhost:8080/docs に公開する。
 ヘルスチェックはAPIの稼働確認であり、DBやLLM・経路検索の動作を保証しない。
 
@@ -53,7 +53,7 @@ uv run mypy app
 uv run pytest
 ```
 
-初期コミットでは依存解決済みlockfileが未生成。初回の依存インストール・CIで検証したpackage-lock.jsonとuv.lockをコミットし、それ以降npm ci / uv sync --lockedを使用する。ダミーのlockfileは置かない。
+CIで生成したpackage-lock.jsonとuv.lockをコミット済み。通常の開発ではnpm ci / uv sync --lockedを使用し、依存関係を変更する場合のみlockfileを更新する。
 
 ## 4. 任意のローカルLLM
 

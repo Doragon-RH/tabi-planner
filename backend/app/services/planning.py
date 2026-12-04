@@ -76,9 +76,7 @@ def validate_draft(draft: TripDraft) -> DraftValidation:
         priority_counts=PriorityCounts(
             must=sum(candidate.priority == "must" for candidate in draft.candidates),
             want=sum(candidate.priority == "want" for candidate in draft.candidates),
-            interested=sum(
-                candidate.priority == "interested" for candidate in draft.candidates
-            ),
+            interested=sum(candidate.priority == "interested" for candidate in draft.candidates),
         ),
         effective_candidates=[
             EffectiveCandidate(

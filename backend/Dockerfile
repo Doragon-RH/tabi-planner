@@ -4,9 +4,8 @@ FROM python:3.12-slim
 COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_PYTHON_DOWNLOADS=never
-# Bootstrap until the first validated uv.lock is committed.
-COPY pyproject.toml uv.lock* ./
-RUN if [ -f uv.lock ]; then uv sync --locked --no-dev; else uv sync --no-dev; fi
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev
 COPY app ./app
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home app
 USER app

@@ -25,20 +25,8 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund
-          fi
-      - name: Export initial lockfile for repository bootstrap
-        run: |
-          if ! git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then
-            echo LOCKFILE_NPM_BEGIN
-            base64 -w 120 package-lock.json | sed 's/^/LOCK_NPM:/'
-            echo LOCKFILE_NPM_END
-          fi
+      - name: Install locked dependencies
+        run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
