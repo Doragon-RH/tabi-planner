@@ -2,7 +2,7 @@
 
 PostgreSQL + PostGIS、Auth、必要に応じてRealtimeを使用する。
 開発・CIではCLI 3.5.0による使い捨てローカルDBで旅行下書きの初期スキーマとRLSを検証する。Hosted projectは作成・linkしない。
-初回のconfigとmigrationはCLIで生成し、検証後にコミットする。
+config.jsoncと初回migrationはCLI 3.5.0で生成し、実際のローカルDBでRLSテストを実行してコミットした。今後の変更もCLIで新しいmigrationを生成する。
 
 ```sh
 supabase db start

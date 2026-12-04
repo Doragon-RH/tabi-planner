@@ -21,29 +21,11 @@ jobs:
       - uses: supabase/setup-cli@v3
         with:
           version: 3.5.0
-      - name: Bootstrap tracked config and initial migration
+      - name: Check tracked migrations
         run: |
           supabase --version
-          supabase init --help
-          supabase migration new --help
-          if [ ! -f supabase/config.jsonc ] && [ ! -f supabase/config.toml ]; then
-            supabase init
-          fi
-          if ! find supabase/migrations -maxdepth 1 -name '*.sql' | grep -q .; then
-            supabase migration new initial_trips
-            migration=$(find supabase/migrations -maxdepth 1 -name '*_initial_trips.sql')
-            test -f "$migration"
-            cp supabase/schema-drafts/trips.sql "$migration"
-          fi
-          # Export only generated config and migration for committing the initial scaffold.
-          # Never print status, credentials, or runtime-generated secret files.
-          for file in supabase/config.jsonc supabase/config.toml supabase/migrations/*_initial_trips.sql; do
-            if [ -f "$file" ]; then
-              echo "GENERATED_BEGIN:$file"
-              base64 -w 120 "$file" | sed 's/^/GENERATED_DATA:/'
-              echo "GENERATED_END:$file"
-            fi
-          done
+          test -f supabase/config.jsonc
+          test -f supabase/migrations/20261204061756_initial_trips.sql
       - name: Start disposable database
         run: |
           supabase db start --help
@@ -59,7 +41,7 @@ jobs:
           supabase db advisors --help
           supabase db advisors
           supabase migration list --help
-          supabase migration list --local
+          supabase migration list
       - name: Stop disposable stack
         if: always()
         run: supabase stop
