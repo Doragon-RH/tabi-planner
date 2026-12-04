@@ -31,7 +31,9 @@ class CatalogPlace(DomainModel):
 
     @property
     def source_url(self) -> str | None:
-        if self.source == "osm" and re.fullmatch(r"(node|way|relation)/[1-9][0-9]*", self.source_id):
+        if self.source == "osm" and re.fullmatch(
+            r"(node|way|relation)/[1-9][0-9]*", self.source_id
+        ):
             return f"https://www.openstreetmap.org/{self.source_id}"
         return None
 
