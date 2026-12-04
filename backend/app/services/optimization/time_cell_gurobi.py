@@ -180,8 +180,8 @@ def solve_days(
                         )
                         <= day.max_travel_minutes
                     )
-            for site, indices in trip_sites.items():
-                expr = gp.quicksum(x[i, j] for i, j in indices)
+            for site, trip_indices in trip_sites.items():
+                expr = gp.quicksum(x[day_i, arc_j] for day_i, arc_j in trip_indices)
                 if site in required_sites:
                     model.addConstr(expr == 1)
                 else:
