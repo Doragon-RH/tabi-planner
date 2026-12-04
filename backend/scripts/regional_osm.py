@@ -4,10 +4,12 @@ import argparse
 import hashlib
 import json
 import re
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 import httpx
@@ -25,6 +27,39 @@ REGION = "東京都台東区（上野周辺）"
 ENDPOINT = "https://overpass-api.de/api/interpreter"
 MAX_XML_BYTES = 12_000_000
 LOCAL_OSRM = "http://127.0.0.1:15000"
+
+
+@dataclass(frozen=True, slots=True)
+class PbfProvenance:
+    snapshot_at: str
+    source_url: str | None
+    parent_sha256: str
+    parent_bytes: int
+    extraction_tool: str
+    synthetic: bool
+
+    def __post_init__(self) -> None:
+        if (
+            datetime.fromisoformat(self.snapshot_at.replace("Z", "+00:00")).utcoffset() is None
+            or not re.fullmatch(r"[a-f0-9]{64}", self.parent_sha256)
+            or self.parent_bytes <= 0
+            or not self.extraction_tool.strip()
+        ):
+            raise ValueError("Invalid PBF provenance")
+        if self.synthetic:
+            if self.source_url is not None:
+                raise ValueError("Synthetic PBF must not claim a public source")
+        else:
+            parsed = urlsplit(self.source_url or "")
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("Reviewed public HTTPS source URL required")
 
 
 def query() -> str:
@@ -51,7 +86,9 @@ def download() -> bytes:
     return bytes(body)
 
 
-def inspect_xml(raw: bytes) -> tuple[str, str, int, list[dict[str, Any]]]:
+def inspect_xml(
+    raw: bytes, *, provenance: PbfProvenance | None = None
+) -> tuple[str, str, int, list[dict[str, Any]]]:
     if len(raw) > MAX_XML_BYTES or not raw:
         raise ValueError("Invalid regional XML size")
     # Parse UTF-8 only and reject DTD/entity declarations before parsing.
@@ -64,6 +101,15 @@ def inspect_xml(raw: bytes) -> tuple[str, str, int, list[dict[str, Any]]]:
     metadata = root.find("meta")
     version = metadata.get("osm_base") if metadata is not None else None
     attribution = (root.findtext("note") or "").strip()
+    if provenance is not None:
+        if version is not None and version != provenance.snapshot_at:
+            raise ValueError("XML timestamp conflicts with parent PBF")
+        version = provenance.snapshot_at
+        attribution = (
+            "Synthetic development fixture; not OSM data"
+            if provenance.synthetic
+            else "© OpenStreetMap contributors (ODbL 1.0)"
+        )
     if not version or not attribution or len(attribution) > 1000:
         raise ValueError("OSM timestamp and attribution are required")
     if datetime.fromisoformat(version.replace("Z", "+00:00")).utcoffset() is None:
@@ -96,10 +142,18 @@ def digest(raw: bytes) -> str:
 
 
 def prepare(
-    raw: bytes, directory: Path, *, downloaded: bool, synthetic: bool = False
+    raw: bytes,
+    directory: Path,
+    *,
+    downloaded: bool,
+    synthetic: bool = False,
+    provenance: PbfProvenance | None = None,
 ) -> dict[str, Any]:
-    version, attribution, roads, rows = inspect_xml(raw)
+    if provenance is not None and downloaded:
+        raise ValueError("PBF provenance requires offline input")
+    version, attribution, roads, rows = inspect_xml(raw, provenance=provenance)
     fixture = ElementTree.fromstring(raw).get("generator") == "tabi-planner-test"
+    fixture = fixture or (provenance is not None and provenance.synthetic)
     if synthetic != fixture or (synthetic and downloaded):
         raise ValueError("Synthetic fixtures require explicit offline fixture mode")
     license_name = "test-only" if synthetic else "ODbL-1.0"
@@ -125,12 +179,15 @@ def prepare(
         expectations=[],
     )
     source_mode = "overpass_download" if downloaded else "operator_supplied_xml"
+    if provenance is not None:
+        source_mode = "operator_supplied_pbf"
     if synthetic:
         source_mode = "synthetic_fixture"
     report.update(
         {
             "source_mode": source_mode,
-            "source_url": ENDPOINT if downloaded else None,
+            "source_url": ENDPOINT if downloaded else provenance.source_url if provenance else None,
+            "pbf_provenance": asdict(provenance) if provenance else None,
             "attribution": attribution,
             "license_reference": None if synthetic else "https://www.openstreetmap.org/copyright",
             "prepared_at": datetime.now(UTC).isoformat(),
