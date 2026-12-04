@@ -128,8 +128,11 @@ def main() -> None:
         f"update tabi_queue.leases set expires_at=clock_timestamp()-interval '1 second' "
         f"where job_id='{third_job}';"
     )
+    # Polling alone must show an expired worker as failed.
+    assert sql(
+        ROLE + f"select state from tabi_queue.current_job('{THIRD}','{THIRD_TRIP}');"
+    ) == "failed"
     assert finish(third_job, third_claim[1]) == "f"
-    sql(ROLE + "select tabi_queue.maintain();")
     assert sql(f"select state from tabi_queue.jobs where id='{third_job}';") == "failed"
     sql(f"update tabi_queue.jobs set created_at=clock_timestamp()-interval '7 days';")
     sql(ROLE + "select tabi_queue.maintain();")

@@ -147,13 +147,16 @@ end;
 $$;
 
 create function tabi_queue.current_job(p_owner uuid, p_trip uuid) returns setof tabi_queue.jobs
-language sql security invoker set search_path = ''
-as $$
-    select j.* from tabi_queue.jobs j join public.trips t
+language plpgsql security invoker set search_path = ''
+as $
+begin
+    perform tabi_queue.maintain();
+    return query select j.* from tabi_queue.jobs j join public.trips t
       on (t.id, t.owner_id, t.revision) = (j.trip_id, j.owner_id, j.revision)
     where j.owner_id = p_owner and j.trip_id = p_trip
-      and j.created_at > clock_timestamp() - interval '7 days'
-$$;
+      and j.created_at > clock_timestamp() - interval '7 days';
+end;
+$;
 
 create function tabi_queue.cancel(p_owner uuid, p_trip uuid, p_job uuid) returns boolean
 language plpgsql security invoker set search_path = ''
