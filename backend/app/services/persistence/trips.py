@@ -11,7 +11,7 @@ from uuid import UUID
 from pydantic import Field, ValidationError
 
 from app.domain.planning import DomainModel, TripDraft
-from app.services.auth.supabase import AuthenticatedUser, NoRedirect
+from app.services.auth.supabase import AuthenticatedUser, NoRedirect, validate_publishable_key
 
 
 class StorageUnavailable(RuntimeError):
@@ -81,10 +81,9 @@ class TripStore:
             or parsed.query
             or parsed.fragment
             or parsed.path not in {"", "/"}
-            or not publishable_key
-            or publishable_key.startswith("sb_secret_")
         ):
             raise ValueError("invalid storage configuration")
+        validate_publishable_key(publishable_key, local=local)
         self._url = project_url.rstrip("/") + "/rest/v1/trips"
         self._key = publishable_key
         self._request = request
