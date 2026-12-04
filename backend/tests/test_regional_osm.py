@@ -1,10 +1,20 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.services.places.catalog import CatalogPlace
-from scripts.regional_osm import inspect_xml, prepare, query, search_checks, select_samples
+from app.services.routing.contracts import Coordinate, RouteGeometry, RoutePath, TravelCost
+from scripts.regional_osm import (
+    inspect_xml,
+    prepare,
+    query,
+    search_checks,
+    select_samples,
+    verify,
+    verify_routes,
+)
 
 # Entirely synthetic XML at the test bbox; never advertised as a real facility.
 XML = b"""<osm version="0.6">
@@ -66,3 +76,58 @@ def test_bounded_query_includes_road_and_restriction_references() -> None:
     assert 'way["highway"]' in value
     assert 'relation["type"="restriction"]' in value
     assert "(._;>>;);out body;" in value
+
+
+def test_route_checks_use_local_estimates_and_flag_distant_snaps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "region"
+    prepare(XML, directory, downloaded=False)
+    records = [
+        CatalogPlace.model_validate(item)
+        for item in json.loads((directory / "catalog.json").read_bytes())
+    ]
+    distances = iter([10.0, 125.0, 20.0])
+    requested: list[str] = []
+
+    def nearest(url: str, timeout: float) -> dict[str, Any]:
+        assert url.startswith("http://127.0.0.1:15000/nearest/v1/driving/")
+        requested.append(url)
+        return {"code": "Ok", "waypoints": [{"distance": next(distances)}]}
+
+    geometry = RouteGeometry(
+        paths=(
+            RoutePath(mode="CAR", coordinates=((139.77, 35.709), (139.772, 35.71))),
+        )
+    )
+    cost = TravelCost(120, 800, geometry=geometry)
+    matrix_cost = TravelCost(120, 800)
+    zero = TravelCost(0, 0)
+
+    class LocalProvider:
+        def __init__(self, url: str) -> None:
+            assert url == "http://127.0.0.1:15000"
+
+        def matrix(self, points: list[Coordinate]):
+            assert len(points) == 2
+            return ((zero, matrix_cost), (matrix_cost, zero))
+
+        def route_with_geometry(self, origin, destination, departure):
+            return cost
+
+    monkeypatch.setattr("scripts.regional_osm.get_json", nearest)
+    monkeypatch.setattr("scripts.regional_osm.OsrmProvider", LocalProvider)
+    report = verify_routes(records)
+    assert len(requested) == 3
+    assert [s["within_100m"] for s in report["snap_checks"]] == [True, False, True]
+    assert len(report["route_checks"]) == 2
+    assert report["passed"]
+    assert all(row["route_seconds"] == 120 for row in report["route_checks"])
+
+    distances = iter([10.0, 125.0, 20.0])
+    matrix_cost = TravelCost(200, 800)
+    assert not verify_routes(records)["passed"]
+
+    (directory / "catalog.json").write_bytes(b"[]")
+    with pytest.raises(ValueError, match="digest"):
+        verify(directory)
