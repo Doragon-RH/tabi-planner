@@ -68,21 +68,27 @@ class Claim:
 def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
     if validate_draft(draft).status != "ready_for_route_lookup":
         raise ValueError("Trip conditions are incomplete")
-    if len(draft.days) != 1 or draft.transport != "car" or draft.meal_suggestions:
-        raise ValueError("Development solver supports one driving day and explicit meal candidates")
+    if draft.transport != "car" or draft.meal_suggestions:
+        raise ValueError("Development solver requires driving and explicit meal candidates")
+    if any(day.overnight and day.overnight.mode != "booked" for day in draft.days):
+        raise ValueError("All overnight lodging must be fixed")
     ids = {c.id for c in draft.candidates}
     if {w.candidate_id for w in request.windows} != ids:
         raise ValueError("Every candidate needs explicit activity evidence")
-    if any(w.day != draft.days[0].date for w in request.windows):
+    dates = {day.date for day in draft.days}
+    if any(w.day not in dates for w in request.windows):
         raise ValueError("Activity evidence does not match travel date")
-    if not {"lunch", "dinner"} <= {w.kind for w in request.windows}:
-        raise ValueError("Lunch and dinner candidates are required")
-    keys = {(w.candidate_id, w.kind, w.opens, w.closes) for w in request.windows}
+    if any(
+        not {"lunch", "dinner"} <= {w.kind for w in request.windows if w.day == day}
+        for day in dates
+    ):
+        raise ValueError("Lunch and dinner candidates are required daily")
+    keys = {(w.day, w.candidate_id, w.kind, w.opens, w.closes) for w in request.windows}
     if len(keys) != len(request.windows):
         raise ValueError("Duplicate activity windows")
     ordered = sorted(
         request.windows,
-        key=lambda w: (str(w.candidate_id), w.kind, w.opens, w.closes),
+        key=lambda w: (str(w.candidate_id), w.kind, w.opens, w.closes, w.day),
     )
     return request.model_copy(update={"windows": ordered}, deep=True)
 
