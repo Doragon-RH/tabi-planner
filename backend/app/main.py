@@ -10,6 +10,7 @@ from app.api.trips import create_trips_router
 from app.core.config import Settings
 from app.core.http_limits import HostedRequestLimits
 from app.services.billing.runtime_grants import configured_grant_source
+from app.services.optimization.hosted_api import configured_hosted_api_jobs
 from app.services.optimization.runtime_queue import configured_optimization_jobs
 from app.services.places.catalog_reader import CatalogUnavailable
 from app.services.places.runtime_catalog import configured_local_catalog
@@ -47,7 +48,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             require_reviewed_catalog=config.app_env != "local",
         )
     )
-    jobs = configured_optimization_jobs(config.app_env)
+    hosted_jobs = configured_hosted_api_jobs(config.app_env)
+    jobs = hosted_jobs if hosted_jobs is not None else configured_optimization_jobs(config.app_env)
     grant_source = configured_grant_source(config.app_env, jobs_configured=jobs is not None)
     application.include_router(create_trips_router(jobs=jobs, grant_source=grant_source))
     application.include_router(create_routing_router(enabled=config.app_env == "local"))
