@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.health import router as health_router
+from app.api.places import create_places_router
 from app.api.planning import router as planning_router
 from app.core.config import Settings
 
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(planning_router)
+    application.include_router(create_places_router())
     return application
 
 

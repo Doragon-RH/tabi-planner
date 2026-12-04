@@ -1,0 +1,79 @@
+import json
+import os
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import ValidationError
+
+from app.domain.planning import Category, DomainModel
+from app.services.places.catalog import CatalogPlace, PlaceCatalog
+
+
+class SearchPlace(DomainModel):
+    catalog_id: str
+    name: str
+    latitude: float
+    longitude: float
+    category: Category
+    region: str
+    source: str
+    dataset_version: str
+    license: str
+
+
+class SearchResponse(DomainModel):
+    places: list[SearchPlace]
+
+
+def load_catalog(path: str) -> PlaceCatalog:
+    # Initial local catalog, intentionally bounded. National data will use PostGIS.
+    with Path(path).open("rb") as stream:
+        raw = stream.read(5_000_001)
+    if len(raw) > 5_000_000:
+        raise ValueError("local catalog exceeds size limit")
+    records = json.loads(raw)
+    if not isinstance(records, list) or len(records) > 20_000:
+        raise ValueError("invalid local catalog")
+    return PlaceCatalog(CatalogPlace.model_validate(record) for record in records)
+
+
+def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/places", tags=["places"])
+
+    @router.get("/search", response_model=SearchResponse)
+    def search(
+        q: Annotated[str, Query(max_length=200)] = "",
+        region: Annotated[str, Query(max_length=200)] = "",
+        category: Category | None = None,
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    ) -> SearchResponse:
+        if not q.strip() and not region.strip() and category is None:
+            raise HTTPException(422, "Specify a name, region, or category")
+        active = catalog
+        if active is None:
+            path = os.environ.get("PLACE_CATALOG_PATH")
+            if not path:
+                raise HTTPException(503, "Facility catalog is not configured")
+            try:
+                active = load_catalog(path)
+            except (OSError, ValueError, ValidationError) as exc:
+                raise HTTPException(503, "Facility catalog unavailable") from exc
+        return SearchResponse(
+            places=[
+                SearchPlace(
+                    catalog_id=place.catalog_id,
+                    name=place.name,
+                    latitude=place.latitude,
+                    longitude=place.longitude,
+                    category=place.category,
+                    region=place.region,
+                    source=place.source,
+                    dataset_version=place.dataset_version,
+                    license=place.license,
+                )
+                for place in active.search(q, region=region, category=category, limit=limit)
+            ]
+        )
+
+    return router

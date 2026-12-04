@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { validateTrip } from "@/lib/api";
+import { validateTrip, type SearchPlace } from "@/lib/api";
+import { PlaceSearch } from "./place-search";
 import { LocationEditor } from "./location-editor";
 import {
   buildDays, categoryLabels, defaultDwell, emptyDraft, emptyLocation,
@@ -74,6 +75,23 @@ export function TripPlanner() {
     }));
     setNewName("");
   }
+  function addSearchedPlace(place: SearchPlace) {
+    setDraft((prev) => {
+      if (prev.candidates.length >= MAX_CANDIDATES ||
+          prev.candidates.some((candidate) => candidate.location.catalog_id === place.catalog_id)) return prev;
+      return {
+        ...prev,
+        candidates: [...prev.candidates, {
+          id: crypto.randomUUID(),
+          location: { name: place.name, latitude: place.latitude, longitude: place.longitude, catalog_id: place.catalog_id },
+          category: place.category,
+          priority: "interested",
+          dwell_minutes: null,
+          added_via: "search",
+        }],
+      };
+    });
+  }
   function updateCandidate(id: string, patch: Partial<Candidate>) {
     setDraft((prev) => ({
       ...prev,
@@ -119,6 +137,9 @@ export function TripPlanner() {
       </Panel>
 
       <Panel step="STEP 02" title="行きたい場所を集める" description="全部回れるかどうかは、今は考えなくて大丈夫。気になる候補を自由に登録し、行きたい度合いを選んでください。">
+        <PlaceSearch key={draft.region} region={draft.region}
+          addedIds={draft.candidates.flatMap((candidate) => candidate.location.catalog_id ? [candidate.location.catalog_id] : [])}
+          onAdd={addSearchedPlace} />
         <form onSubmit={addCandidate} className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1 text-sm font-medium">候補地の名前
             <input className={field} value={newName} maxLength={200} required placeholder="観光地・お店など"
@@ -144,7 +165,7 @@ export function TripPlanner() {
           {draft.candidates.map((candidate) => (
             <article key={candidate.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-emerald-800">{categoryLabels[candidate.category]} · 手動登録</span>
+                <span className="text-xs font-medium text-emerald-800">{categoryLabels[candidate.category]} · {candidate.added_via === "search" ? "施設検索" : candidate.added_via === "ai" ? "AI推薦" : "手動登録"}</span>
                 <button className={secondary} type="button" onClick={() => setDraft((prev) => ({
                   ...prev, candidates: prev.candidates.filter((c) => c.id !== candidate.id),
                 }))}>削除</button>
