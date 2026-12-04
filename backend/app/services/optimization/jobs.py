@@ -28,6 +28,7 @@ class OptimizationJob:
     revision: int
     state: JobState
     draft: TripDraft
+    requested_plans: int = 1
     result: SolveResult | None = None
 
 
@@ -50,8 +51,16 @@ class InMemoryJobStore:
         self._lock = Lock()
 
     def submit(
-        self, owner_id: UUID, trip_id: UUID, revision: int, draft: TripDraft
+        self,
+        owner_id: UUID,
+        trip_id: UUID,
+        revision: int,
+        draft: TripDraft,
+        *,
+        requested_plans: int = 1,
     ) -> OptimizationJob:
+        if requested_plans < 1:
+            raise ValueError("requested plans must be positive")
         if revision < 1 or validate_draft(draft).status != "ready_for_route_lookup":
             raise ValueError("invalid or incomplete job input")
         with self._lock:
@@ -62,7 +71,7 @@ class InMemoryJobStore:
             ]
             for job in active:
                 if job.trip_id == trip_id and job.revision == revision:
-                    if job.draft != draft:
+                    if job.draft != draft or job.requested_plans != requested_plans:
                         raise JobConflict("same revision has different input")
                     return copy_job(job)
             if len(active) >= self._max_active:
@@ -74,6 +83,7 @@ class InMemoryJobStore:
                 revision=revision,
                 state="queued",
                 draft=draft.model_copy(deep=True),
+                requested_plans=requested_plans,
             )
             self._jobs[job.id] = job
             return copy_job(job)
@@ -102,6 +112,8 @@ class InMemoryJobStore:
             job = self._owned(owner_id, job_id)
             if job.state != "running":
                 raise JobConflict("only running jobs can be completed")
+            if len(result.plans) > job.requested_plans:
+                raise ValueError("solver returned more plans than authorized")
             validate_result(job.draft, result)
             state: JobState = "failed" if result.status == "failed" else "completed"
             updated = replace(job, state=state, result=result.model_copy(deep=True))
