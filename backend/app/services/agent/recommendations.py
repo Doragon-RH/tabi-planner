@@ -190,7 +190,7 @@ class OllamaRecommender:
             ],
         }
         schema = ModelSuggestions.model_json_schema()
-        body = {
+        body: dict[str, Any] = {
             "model": self._model,
             "stream": False,
             "format": schema,
