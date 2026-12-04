@@ -196,9 +196,9 @@ class PlaceCatalog:
         if not 1 <= limit <= 50 or len(interests) > 2000 or len(excluded_ids) > 100:
             raise ValueError("Invalid recommendation scope")
         region_query = normalize(region)
-        groups: dict[
-            tuple[bool, bool, bool], dict[tuple[str, Category], deque[CatalogPlace]]
-        ] = defaultdict(lambda: defaultdict(deque))
+        groups: dict[tuple[bool, bool, bool], dict[tuple[str, Category], deque[CatalogPlace]]] = (
+            defaultdict(lambda: defaultdict(deque))
+        )
         for place in sorted(self._records.values(), key=lambda p: p.catalog_id):
             if (
                 place.is_lodging
