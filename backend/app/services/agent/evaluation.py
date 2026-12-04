@@ -105,6 +105,70 @@ def validate_local_url(base_url: str) -> None:
         raise ValueError("Use an already-running local Ollama endpoint on loopback")
 
 
+def evaluate_case(
+    catalog: PlaceCatalog,
+    case: Case,
+    repeat: int,
+    base_url: str,
+    model: str,
+    timeout: float,
+    request: ChatRequest,
+) -> Trial:
+    candidates = catalog.recommendation_candidates(
+        case.interests,
+        region=case.region,
+        category=case.category,
+        excluded_ids=case.excluded,
+    )
+    shortlist = {place.catalog_id for place in candidates}
+    raw_unknown = raw_duplicates = calls = 0
+
+    def observed(url: str, body: dict[str, Any], limit: float) -> dict[str, Any]:
+        nonlocal raw_unknown, raw_duplicates, calls
+        calls += 1
+        result = request(url, body, limit)
+        # Count model output before the production adapter drops unknown/duplicate IDs.
+        try:
+            items = ModelSuggestions.model_validate_json(result["message"]["content"])
+        except (KeyError, TypeError, ValueError):
+            return result
+        raw_ids = [item.catalog_id for item in items.suggestions]
+        raw_unknown = sum(identity not in shortlist for identity in raw_ids)
+        raw_duplicates = len(raw_ids) - len(set(raw_ids))
+        return result
+
+    recommender = OllamaRecommender(base_url, model, request=observed, timeout=timeout)
+    started = monotonic()
+    returned: set[str] = set()
+    try:
+        suggestions = recommender.recommend(case.interests, candidates)
+        returned = {item.place.catalog_id for item in suggestions}
+        if raw_unknown or raw_duplicates:
+            status = "raw_output_invalid"
+        elif not returned <= shortlist:
+            status = "grounding_failure"
+        elif not returned <= case.relevant or (case.relevant and not returned):
+            status = "relevance_mismatch"
+        else:
+            status = "pass"
+    except RecommendationUnavailable:
+        status = "inference_unavailable"
+    return Trial(
+        case=case.name,
+        repeat=repeat,
+        shortlisted=len(shortlist),
+        relevant_available=len(shortlist & case.relevant),
+        relevant_total=len(case.relevant),
+        returned=len(returned),
+        relevant_returned=len(returned & case.relevant),
+        raw_unknown_ids=raw_unknown,
+        raw_duplicate_ids=raw_duplicates,
+        inference_calls=calls,
+        milliseconds=round((monotonic() - started) * 1000, 1),
+        status=status,
+    )
+
+
 def evaluate(
     base_url: str,
     model: str,
@@ -120,61 +184,7 @@ def evaluate(
     trials: list[Trial] = []
     for repeat in range(1, repeats + 1):
         for case in cases:
-            candidates = catalog.recommendation_candidates(
-                case.interests,
-                region=case.region,
-                category=case.category,
-                excluded_ids=case.excluded,
-            )
-            shortlist = {place.catalog_id for place in candidates}
-            raw_unknown = raw_duplicates = calls = 0
-
-            def observed(url: str, body: dict[str, Any], limit: float) -> dict[str, Any]:
-                nonlocal raw_unknown, raw_duplicates, calls
-                calls += 1
-                result = request(url, body, limit)
-                # Count model output before the production adapter drops unknown/duplicate IDs.
-                try:
-                    items = ModelSuggestions.model_validate_json(result["message"]["content"])
-                except (KeyError, TypeError, ValueError):
-                    return result
-                raw_ids = [item.catalog_id for item in items.suggestions]
-                raw_unknown = sum(identity not in shortlist for identity in raw_ids)
-                raw_duplicates = len(raw_ids) - len(set(raw_ids))
-                return result
-
-            recommender = OllamaRecommender(base_url, model, request=observed, timeout=timeout)
-            started = monotonic()
-            returned: set[str] = set()
-            try:
-                suggestions = recommender.recommend(case.interests, candidates)
-                returned = {item.place.catalog_id for item in suggestions}
-                if raw_unknown or raw_duplicates:
-                    status = "raw_output_invalid"
-                elif not returned <= shortlist:
-                    status = "grounding_failure"
-                elif not returned <= case.relevant or (case.relevant and not returned):
-                    status = "relevance_mismatch"
-                else:
-                    status = "pass"
-            except RecommendationUnavailable:
-                status = "inference_unavailable"
-            trials.append(
-                Trial(
-                    case=case.name,
-                    repeat=repeat,
-                    shortlisted=len(shortlist),
-                    relevant_available=len(shortlist & case.relevant),
-                    relevant_total=len(case.relevant),
-                    returned=len(returned),
-                    relevant_returned=len(returned & case.relevant),
-                    raw_unknown_ids=raw_unknown,
-                    raw_duplicate_ids=raw_duplicates,
-                    inference_calls=calls,
-                    milliseconds=round((monotonic() - started) * 1000, 1),
-                    status=status,
-                )
-            )
+            trials.append(evaluate_case(catalog, case, repeat, base_url, model, timeout, request))
     return trials
 
 
