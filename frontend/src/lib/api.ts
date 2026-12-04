@@ -120,19 +120,30 @@ export async function suggestMeals(input: MealSuggestionInput, signal: AbortSign
 
 export type SuggestedPlace = SearchPlace & { reason: string };
 
-export async function recommendPlaces(region: string, interests: string): Promise<SuggestedPlace[]> {
+export async function recommendPlaces(region: string, interests: string, excludedIds: string[] = [], signal?: AbortSignal): Promise<SuggestedPlace[]> {
   const response = await fetch(apiBaseUrl + "/api/v1/places/recommend", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ region, interests }),
+    body: JSON.stringify({ region, interests, excluded_ids: excludedIds }),
     cache: "no-store",
-    signal: AbortSignal.timeout(75000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75000)]) : AbortSignal.timeout(75000),
   });
   if (response.status === 503) throw new Error("AI推薦は現在利用できません。施設データとローカルLLMの設定を確認してください。");
   if (response.status === 429) throw new Error("他の推薦処理を実行中です。時間をおいて再試行してください。");
   if (!response.ok) throw new Error("候補の推薦に失敗しました。");
   const data: { suggestions: SuggestedPlace[] } = await response.json();
-  if (!Array.isArray(data.suggestions)) throw new Error("推薦の応答形式が不正です。");
+  if (!Array.isArray(data.suggestions) || data.suggestions.length > 10 ||
+      data.suggestions.some((place) => !place || typeof place.catalog_id !== "string" || !place.catalog_id.trim() ||
+        typeof place.name !== "string" || !place.name.trim() ||
+        typeof place.reason !== "string" || !place.reason.trim() ||
+        typeof place.category !== "string" || !["sightseeing", "museum", "park", "restaurant", "shopping", "other"].includes(place.category) ||
+        !Number.isFinite(place.latitude) || Math.abs(place.latitude) > 90 ||
+        !Number.isFinite(place.longitude) || Math.abs(place.longitude) > 180 ||
+        typeof place.region !== "string" || typeof place.source !== "string" ||
+        typeof place.dataset_version !== "string" || typeof place.license !== "string" ||
+        place.is_lodging === true) || new Set(data.suggestions.map((p) => p.catalog_id)).size !== data.suggestions.length) {
+    throw new Error("推薦の応答形式が不正です。");
+  }
   return data.suggestions;
 }
 
