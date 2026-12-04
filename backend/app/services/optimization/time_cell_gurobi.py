@@ -116,8 +116,7 @@ def solve_day(day: DayInput, *, time_limit: float = 30, mip_gap: float = 0.01) -
             for v in nodes:
                 rhs = 1 if v == SOURCE else -1 if v == network.sink else 0
                 model.addConstr(
-                    gp.quicksum(x[j] for j in outgoing[v])
-                    - gp.quicksum(x[j] for j in incoming[v])
+                    gp.quicksum(x[j] for j in outgoing[v]) - gp.quicksum(x[j] for j in incoming[v])
                     == rhs
                 )
             by_site: dict[str, list[int]] = defaultdict(list)
