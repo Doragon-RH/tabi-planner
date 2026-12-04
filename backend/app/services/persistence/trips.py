@@ -29,6 +29,13 @@ class StoredTrip(DomainModel):
     draft: TripDraft
 
 
+class TripSummary(DomainModel):
+    id: UUID
+    owner_id: UUID
+    revision: int = Field(ge=1)
+    title: str | None = None
+
+
 RequestRows = Callable[[str, str, dict[str, str], dict[str, Any] | None], list[dict[str, Any]]]
 
 
@@ -119,6 +126,40 @@ class TripStore:
         if trip.owner_id != user.id:
             raise StorageUnavailable("unexpected trip owner")
         return trip
+
+    def list_trips(
+        self, user: AuthenticatedUser, token: str, *, limit: int = 20, offset: int = 0
+    ) -> list[TripSummary]:
+        if not token or len(token) > 16384 or any(char.isspace() for char in token):
+            raise ValueError("invalid user token")
+        if not 1 <= limit <= 50 or not 0 <= offset <= 10_000:
+            raise ValueError("invalid pagination")
+        query = urlencode(
+            {
+                "select": "id,owner_id,revision,title:draft->>title",
+                "owner_id": f"eq.{user.id}",
+                "order": "updated_at.desc,id.asc",
+                "limit": str(limit),
+                "offset": str(offset),
+            }
+        )
+        rows = self._request(
+            "GET",
+            self._url + "?" + query,
+            {
+                "apikey": self._key,
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+            None,
+        )
+        try:
+            summaries = [TripSummary.model_validate(row) for row in rows]
+        except ValidationError as exc:
+            raise StorageUnavailable("invalid trip summaries") from exc
+        if len(summaries) > limit or any(item.owner_id != user.id for item in summaries):
+            raise StorageUnavailable("unexpected trip summaries")
+        return summaries
 
     def create(self, user: AuthenticatedUser, token: str, draft: TripDraft) -> StoredTrip:
         return self._one(user, token, "POST", {}, {"draft": draft.model_dump(mode="json")})

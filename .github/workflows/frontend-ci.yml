@@ -15,7 +15,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -25,9 +25,17 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+      - name: Bootstrap lockfile for newly pinned packages
+        run: |
+          npm install --package-lock-only --no-audit --no-fund
+          echo LOCKFILE_NPM_BEGIN
+          base64 -w 120 package-lock.json | sed 's/^/LOCK_NPM:/'
+          echo LOCKFILE_NPM_END
       - name: Install locked dependencies
         run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

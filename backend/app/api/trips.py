@@ -21,6 +21,7 @@ from app.services.persistence.trips import (
     StoredTrip,
     TripNotFoundOrConflict,
     TripStore,
+    TripSummary,
 )
 
 
@@ -76,6 +77,18 @@ def create_trips_router(
     @router.get("/account/me", response_model=CurrentAccount)
     def me(session: Session) -> CurrentAccount:
         return CurrentAccount(id=session[0].id)
+
+    @router.get("/trips", response_model=list[TripSummary])
+    def list_trips(
+        session: Session,
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+        offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    ) -> list[TripSummary]:
+        user, token, store = session
+        try:
+            return store.list_trips(user, token, limit=limit, offset=offset)
+        except StorageUnavailable as exc:
+            raise unavailable() from exc
 
     @router.post("/trips", response_model=StoredTrip, status_code=201)
     def create(draft: TripDraft, session: Session) -> StoredTrip:

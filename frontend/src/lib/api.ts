@@ -94,3 +94,37 @@ export async function recommendPlaces(region: string, interests: string): Promis
   if (!Array.isArray(data.suggestions)) throw new Error("推薦の応答形式が不正です。");
   return data.suggestions;
 }
+
+export type StoredTrip = { id: string; owner_id: string; revision: number; draft: TripDraft };
+export type TripSummary = { id: string; owner_id: string; revision: number; title: string | null };
+
+async function tripRequest<T>(token: string, path: string, method = "GET", body?: unknown): Promise<T> {
+  const response = await fetch(apiBaseUrl + "/api/v1/trips" + path, {
+    method,
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (response.status === 401) throw new Error("ログインの有効期限が切れました。再度ログインしてください。");
+  if (response.status === 409) throw new Error("保存済みの旅行が更新された可能性があります。再取得して確認してください。");
+  if (!response.ok) throw new Error("旅行データの操作に失敗しました。接続設定や入力を確認してください。");
+  if (response.status === 204) return undefined as T;
+  return await response.json() as T;
+}
+
+export function listTrips(token: string, offset = 0) {
+  return tripRequest<TripSummary[]>(token, "?limit=20&offset=" + offset);
+}
+export function createTrip(token: string, draft: TripDraft) {
+  return tripRequest<StoredTrip>(token, "", "POST", draft);
+}
+export function readTrip(token: string, id: string) {
+  return tripRequest<StoredTrip>(token, "/" + encodeURIComponent(id));
+}
+export function updateTrip(token: string, id: string, revision: number, draft: TripDraft) {
+  return tripRequest<StoredTrip>(token, "/" + encodeURIComponent(id), "PATCH", { revision, draft });
+}
+export function deleteTrip(token: string, id: string, revision: number) {
+  return tripRequest<void>(token, "/" + encodeURIComponent(id) + "?revision=" + revision, "DELETE");
+}
