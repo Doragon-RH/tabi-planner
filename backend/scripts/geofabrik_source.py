@@ -1,61 +1,47 @@
-"""Select a recent dated Kanto snapshot from the official HTTPS listing."""
+"""Resolve the current Geofabrik Kanto HTTPS snapshot without following redirects."""
 
 import argparse
 import re
 from datetime import date, datetime
-from html.parser import HTMLParser
-from pathlib import Path
+from urllib.parse import urlsplit
 
-BASE = "https://download.geofabrik.de/asia/japan/"
-MAX_LIST_BYTES = 1_000_000
-
-
-class SnapshotLinks(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.names: set[str] = set()
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag != "a":
-            return
-        for key, value in attrs:
-            if key != "href" or value is None:
-                continue
-            if value.startswith(BASE):
-                value = value[len(BASE) :]
-            if re.fullmatch(r"kanto-[0-9]{6}\.osm\.pbf", value):
-                self.names.add(value)
+BASE = "https://download.geofabrik.de/asia/japan/kanto/"
+LATEST = BASE + "kanto-latest.osm.pbf"
 
 
-def select_source(html: str, today: date) -> str:
-    parser = SnapshotLinks()
-    parser.feed(html)
-    dated: list[tuple[date, str]] = []
-    for name in parser.names:
-        try:
-            snapshot = datetime.strptime(name[6:12], "%y%m%d").date()
-        except ValueError:
-            continue
-        if 0 <= (today - snapshot).days <= 7:
-            dated.append((snapshot, name))
-    if not dated:
-        raise ValueError("No recent dated Kanto file on official listing")
-    return BASE + max(dated)[1]
+def resolve_source(status: int, redirect: str, today: date) -> str:
+    if status == 200 and not redirect:
+        return LATEST
+    if status not in {301, 302, 303, 307, 308} or not redirect:
+        raise ValueError("Unexpected response from official Kanto source")
+    target = urlsplit(redirect)
+    if (
+        target.scheme not in {"http", "https"}
+        or target.netloc != "download.geofabrik.de"
+        or target.query
+        or target.fragment
+    ):
+        raise ValueError("Unexpected Geofabrik redirect host or query")
+    match = re.fullmatch(r"/asia/japan/kanto/(kanto-([0-9]{6})\.osm\.pbf)", target.path)
+    if match is None:
+        raise ValueError("Unexpected Geofabrik redirect path")
+    snapshot = datetime.strptime(match[2], "%y%m%d").date()
+    if not 0 <= (today - snapshot).days <= 7:
+        raise ValueError("Unexpected snapshot date")
+    # The target must match the new official path. Never send a request over HTTP.
+    return BASE + match[1]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("listing", type=Path)
-    parser.add_argument("--today", required=True, type=date.fromisoformat)
+    parser.add_argument("--status", type=int, required=True)
+    parser.add_argument("--redirect", default="")
+    parser.add_argument("--today", type=date.fromisoformat, required=True)
     args = parser.parse_args()
     try:
-        with args.listing.open("rb") as stream:
-            raw = stream.read(MAX_LIST_BYTES + 1)
-        if len(raw) > MAX_LIST_BYTES:
-            raise ValueError("Official listing exceeds size limit")
-        print(select_source(raw.decode("utf-8"), args.today))
-    except (ValueError, OSError):
-        parser.error("Cannot select a recent dated Kanto file")
+        print(resolve_source(args.status, args.redirect, args.today))
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
