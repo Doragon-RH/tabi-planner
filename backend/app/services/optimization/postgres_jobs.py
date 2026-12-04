@@ -105,7 +105,7 @@ def scoped(job: StoredJob, owner: UUID, trip: UUID) -> JobView:
 
 
 class PostgresJobStore:
-    """Adapter for the private tabi_queue schema draft, not a hosted runtime switch.
+    """Adapter for the private tabi_queue schema, not a hosted runtime switch.
 
     A transaction must use the dedicated trusted queue role, commit on successful exit,
     rollback on exception and enforce bounded connection/statement/lock timeouts.

@@ -8,7 +8,7 @@ from app.api.routing import create_routing_router
 from app.api.trips import create_trips_router
 from app.core.config import Settings
 from app.services.billing.local_test_grants import configured_test_grants
-from app.services.optimization.local_jobs import configured_local_jobs
+from app.services.optimization.runtime_queue import configured_optimization_jobs
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -32,7 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(
         create_places_router(enable_recommendations=config.app_env == "local")
     )
-    jobs = configured_local_jobs() if config.app_env == "local" else None
+    jobs = configured_optimization_jobs(config.app_env)
     grants = configured_test_grants() if jobs is not None and config.app_env == "local" else None
     grant_source = grants.grants_for if grants is not None else None
     application.include_router(create_trips_router(jobs=jobs, grant_source=grant_source))
