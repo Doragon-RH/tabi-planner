@@ -91,9 +91,19 @@ export function buildLodgingEvidence(days: TravelDay[], inputs: Record<string, L
   return evidence;
 }
 
+export type PlanEntitlement = { tier: "free" | "paid"; max_plans: number };
+
+export function checkedEntitlement(value: unknown): PlanEntitlement {
+  if (typeof value !== "object" || value === null) throw new Error("利用権限の応答が不正です。");
+  const item = value as Partial<PlanEntitlement>;
+  if ((item.tier === "free" && item.max_plans === 1) ||
+      (item.tier === "paid" && (item.max_plans === 2 || item.max_plans === 3))) return item as PlanEntitlement;
+  throw new Error("利用権限の応答が不正です。");
+}
+
 export type JobState = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type JobView = {
-  id: string; trip_id: string; revision: number; state: JobState; result: SolveResult | null;
+  id: string; trip_id: string; revision: number; state: JobState; result: SolveResult | null; requested_plans?: number;
 };
 
 export function initialEvidence(candidate: Candidate): EvidenceInput {
@@ -158,11 +168,16 @@ export function checkedJob(value: unknown, version: TripVersion, jobId?: string)
       !["queued", "running", "completed", "failed", "cancelled"].includes(job.state ?? "")) {
     throw new Error("計算結果が現在の旅行と一致しません。");
   }
+  const limit = job.requested_plans ?? 1;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 3) throw new Error("計算案数が不正です。");
   if (job.state === "completed" || job.state === "failed") {
     const result = job.result;
     if (!result || !["feasible", "infeasible", "no_solution_found", "failed"].includes(result.status) ||
         !Array.isArray(result.plans) || (job.state === "failed") !== (result.status === "failed") ||
-        (result.status === "feasible" ? result.plans.length !== 1 : result.plans.length !== 0)) {
+        (result.status === "feasible" ? result.plans.length < 1 || result.plans.length > limit : result.plans.length !== 0) ||
+        (result.status === "feasible" && limit > 1 &&
+          (result.plans.length === limit ? result.alternative_search !== "complete" :
+            !["exhausted", "incomplete"].includes(result.alternative_search ?? "")))) {
       throw new Error("計算結果の形式が不正です。");
     }
   } else if (job.result !== null) {

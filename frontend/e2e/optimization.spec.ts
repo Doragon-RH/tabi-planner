@@ -51,8 +51,9 @@ const cors = {
 
 test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
 
-for (const scenario of ["single", "fixed", "undecided", "catalog"]) {
-const multi = scenario !== "single";
+for (const scenario of ["single", "paid", "fixed", "undecided", "catalog"]) {
+const paid = scenario === "paid";
+const multi = scenario !== "single" && !paid;
 const catalog = scenario === "catalog";
 const undecided = scenario === "undecided" || catalog;
 test(`saved ${scenario} trip can generate and recover a plan without showing stale results`, async ({ page }) => {
@@ -87,6 +88,16 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     if (searchFailed) return route.fulfill({ status: 503, headers: cors, json: {} });
     return route.fulfill({ headers: cors, json: { places: [hotel] } });
   });
+  const requested = paid ? 3 : 1;
+  const job = { ...queued, requested_plans: requested };
+  const secondPlan = { ...completed.result.plans[0], visits: [
+    ...completed.result.plans[0].visits.slice(0, 2),
+    { candidate_id: candidates[3].id, day: date, arrival: "16:00", departure: "16:30" },
+    completed.result.plans[0].visits[2],
+  ], excluded: [], travel_legs: null };
+  const finished = paid ? { ...completed, requested_plans: requested, result: {
+    ...completed.result, plans: [...completed.result.plans, secondPlan], alternative_search: "incomplete",
+  } } : { ...completed, requested_plans: 1 };
   let submitted = false;
   let polls = 0;
   await page.route("**/api/v1/trips**", async (route) => {
@@ -94,11 +105,12 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     expect(req.headers().authorization).toBe("Bearer " + token);
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/optimization-entitlement")) return route.fulfill({ headers: cors, json: { tier: paid ? "paid" : "free", max_plans: requested } });
     if (path.endsWith("/optimization-jobs")) {
       if (req.method() === "POST") {
         const body = req.postDataJSON();
         expect(body.revision).toBe(1);
-        expect(body.requested_plans).toBe(1);
+        expect(body.requested_plans).toBe(requested);
         expect(body.lodging_options).toHaveLength(undecided ? 1 : 0);
         if (undecided) {
           expect(body.lodging_options[0].day).toBe(date);
@@ -113,9 +125,9 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
         expect(body.windows[0].score).toBe(0);
         expect(body.windows[multi ? 2 : 1].score).toBe(8);
         submitted = true;
-        return route.fulfill({ status: 202, headers: cors, json: queued });
+        return route.fulfill({ status: 202, headers: cors, json: job });
       }
-      return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...queued, state: "running" } : multi ? { ...queued, state: "completed", result: { status: "infeasible", plans: [], detail: null } } : completed) });
+      return route.fulfill({ headers: cors, json: !submitted ? null : (++polls < 2 ? { ...job, state: "running" } : multi ? { ...job, state: "completed", result: { status: "infeasible", plans: [], detail: null } } : finished) });
     }
     if (path === "/api/v1/trips/" + tripId) return route.fulfill({ headers: cors, json: saved });
     return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision: 1, title: draft.title }] });
@@ -171,6 +183,8 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
       await group.getByLabel("営業時間の確認元").last().fill("fixture");
     }
   }
+  if (paid) await section.getByLabel("生成するプラン数").selectOption("3");
+  else await expect(section.getByLabel("生成するプラン数")).toHaveCount(0);
   await section.getByRole("button", { name: "最適化を開始" }).click();
   await expect(section.getByText("計算完了", { exact: true })).toBeVisible();
   if (multi) await expect(section.getByText(/計算モデルの範囲では実行可能な旅程がない/)).toBeVisible();
@@ -179,6 +193,12 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
     await expect(section.getByText("移動合計 約20分", { exact: true })).toBeVisible();
     await expect(section.getByText(/移動距離不明/)).toBeVisible();
+  }
+  if (paid) {
+    await expect(section.getByText("取得したプラン：2 / 3案")).toBeVisible();
+    await expect(section.getByText(/追加案の探索または経路確認が完了しませんでした/)).toBeVisible();
+    await section.getByRole("button", { name: /プラン 2/ }).click();
+    await expect(section.getByText("任意施設", { exact: true })).toBeVisible();
   }
   await page.getByLabel("候補地", { exact: true }).first().fill("変更後の候補");
   await expect(page.getByText("旅行条件が変更されたため、以前の計算結果は表示しません。再保存してください。")).toBeVisible();

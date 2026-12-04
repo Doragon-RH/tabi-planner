@@ -127,3 +127,12 @@ def test_travel_evidence_matches_itinerary_and_preserves_unknown_distance() -> N
     draft.days[0].max_travel_minutes = 24
     with pytest.raises(ValueError, match="Daily travel limit"):
         validate_result(draft, result)
+
+
+def test_time_only_variants_are_rejected_as_duplicate_plans() -> None:
+    draft, plan = fixture()
+    shifted = plan.model_copy(deep=True)
+    shifted.visits[0].arrival = time(11)
+    shifted.visits[0].departure = time(12)
+    with pytest.raises(ValueError, match="duplicate plan"):
+        validate_result(draft, SolveResult(status="feasible", plans=[plan, shifted]))

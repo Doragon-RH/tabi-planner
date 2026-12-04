@@ -16,6 +16,7 @@ from app.services.optimization.contracts import (
     PlannedTravelLeg,
     PlannedVisit,
     SolveResult,
+    SolveStatus,
     validate_result,
 )
 from app.services.optimization.route_verification import coordinate, verify_plan_timing
@@ -25,7 +26,12 @@ from app.services.optimization.stay_meal import (
     validate_lodging_selection,
 )
 from app.services.optimization.time_cell import Activity, DayInput, Kind
-from app.services.optimization.time_cell_gurobi import solve_day_choices
+from app.services.optimization.time_cell_gurobi import (
+    RouteSignature,
+    TripResult,
+    route_signature,
+    solve_day_choices,
+)
 from app.services.planning import validate_draft
 from app.services.routing.contracts import (
     Coordinate,
@@ -243,7 +249,7 @@ class DraftTimeCellSolver:
     def solve(self, draft: TripDraft, *, max_plans: int, deadline: float) -> SolveResult:
         if draft != self._draft:
             return SolveResult(status="failed", detail="Activity evidence does not match draft")
-        if max_plans < 1:
+        if not 1 <= max_plans <= 3:
             return SolveResult(status="failed", detail="Invalid plan count")
         try:
             days, mapping, required, stays = prepare_choices(
@@ -262,11 +268,72 @@ class DraftTimeCellSolver:
         remaining = deadline - monotonic()
         if remaining <= 0:
             return SolveResult(status="no_solution_found", detail="Preparation deadline exceeded")
-        solved = solve_day_choices(days, required_sites=required, time_limit=remaining)
-        if solved.status != "feasible":
-            return SolveResult(status=solved.status, detail=solved.detail)
-        if monotonic() >= deadline:
-            return SolveResult(status="no_solution_found", detail="Calculation deadline exceeded")
+        plans: list[Plan] = []
+        signatures: list[RouteSignature] = []
+        for _ in range(max_plans):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return self._partial(plans, "no_solution_found", "Calculation deadline exceeded")
+            solved = solve_day_choices(
+                days,
+                required_sites=required,
+                time_limit=remaining,
+                excluded_routes=tuple(signatures),
+            )
+            if solved.status != "feasible":
+                if plans and solved.status == "infeasible":
+                    return SolveResult(
+                        status="feasible", plans=plans, alternative_search="exhausted"
+                    )
+                return self._partial(plans, solved.status, solved.detail)
+            if monotonic() >= deadline:
+                return self._partial(plans, "no_solution_found", "Calculation deadline exceeded")
+            plan = self._decode_plan(draft, solved, mapping, stays)
+            validate_result(draft, SolveResult(status="feasible", plans=[plan]))
+            validate_lodging_selection(draft, plan, self._lodging_options)
+            verification = verify_plan_timing(draft, plan, self._provider)
+            if monotonic() >= deadline:
+                return self._partial(plans, "no_solution_found", "Verification deadline exceeded")
+            if verification.status == "unverified":
+                return self._partial(plans, "failed", "Route verification unavailable")
+            if verification.status == "violated":
+                return self._partial(plans, "no_solution_found", "Route recheck rejected incumbent")
+            plan.travel_legs = [
+                PlannedTravelLeg(
+                    day=leg.day,
+                    origin=leg.origin,
+                    destination=leg.destination,
+                    depart_at=leg.depart_at,
+                    arrive_at=leg.arrive_at,
+                    duration_seconds=leg.duration_seconds,
+                    distance_meters=leg.distance_meters,
+                )
+                for leg in verification.legs
+            ]
+            validate_result(draft, SolveResult(status="feasible", plans=[*plans, plan]))
+            plans.append(plan)
+            signatures.append(route_signature(solved))
+        return SolveResult(
+            status="feasible",
+            plans=plans,
+            alternative_search="complete" if max_plans > 1 else None,
+        )
+
+    @staticmethod
+    def _partial(plans: list[Plan], status: SolveStatus, detail: str | None) -> SolveResult:
+        if plans:
+            return SolveResult(
+                status="feasible", plans=plans, detail=detail, alternative_search="incomplete"
+            )
+        return SolveResult(status=status, detail=detail)
+
+    @staticmethod
+    def _decode_plan(
+        draft: TripDraft,
+        solved: TripResult,
+        mapping: dict[str, UUID],
+        stays: dict[tuple[date, str], PlannedLodging],
+    ) -> Plan:
         visits = [
             PlannedVisit(
                 candidate_id=mapping[v.activity_id],
@@ -278,7 +345,7 @@ class DraftTimeCellSolver:
             for v in result.visits
         ]
         included = {v.candidate_id for v in visits}
-        plan = Plan(
+        return Plan(
             visits=visits,
             lodging=[
                 stays[day.date, destination]
@@ -291,30 +358,3 @@ class DraftTimeCellSolver:
                 if c.id not in included
             ],
         )
-        result = SolveResult(status="feasible", plans=[plan])
-        validate_result(draft, result)
-        validate_lodging_selection(draft, plan, self._lodging_options)
-        verification = verify_plan_timing(draft, plan, self._provider)
-        if monotonic() >= deadline:
-            return SolveResult(status="no_solution_found", detail="Verification deadline exceeded")
-        if verification.status == "unverified":
-            return SolveResult(status="failed", detail="Route verification unavailable")
-        if verification.status == "violated":
-            return SolveResult(
-                status="no_solution_found", detail="Route recheck rejected incumbent"
-            )
-        plan.travel_legs = [
-            PlannedTravelLeg(
-                day=leg.day,
-                origin=leg.origin,
-                destination=leg.destination,
-                depart_at=leg.depart_at,
-                arrive_at=leg.arrive_at,
-                duration_seconds=leg.duration_seconds,
-                distance_meters=leg.distance_meters,
-            )
-            for leg in verification.legs
-        ]
-        result = SolveResult(status="feasible", plans=[plan])
-        validate_result(draft, result)
-        return result

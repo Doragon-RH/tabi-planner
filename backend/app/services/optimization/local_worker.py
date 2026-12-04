@@ -22,7 +22,9 @@ def calculate(claim: Claim, sender: Connection) -> None:
                 provider,
                 lodging_options=tuple(claim.request.lodging_options),
             )
-            result = solver.solve(claim.draft, max_plans=1, deadline=monotonic() + 30)
+            result = solver.solve(
+                claim.draft, max_plans=claim.request.requested_plans, deadline=monotonic() + 30
+            )
         except Exception:
             result = SolveResult(status="failed", detail="Development worker failed")
         sender.send_bytes(result.model_dump_json().encode("utf-8"))

@@ -1,5 +1,5 @@
 import type { DraftValidation, TripDraft } from "@/features/planning/types";
-import { checkedLodgingCatalog, type ActivityEvidence, type JobView, type LodgingEvidence, type LodgingCatalogPlace } from "@/features/itinerary/job-input";
+import { checkedLodgingCatalog, type ActivityEvidence, type JobView, type LodgingEvidence, type LodgingCatalogPlace, checkedEntitlement, type PlanEntitlement } from "@/features/itinerary/job-input";
 
 export type HealthResponse = {
   status: "ok";
@@ -178,6 +178,7 @@ async function optimizationRequest<T>(token: string, tripId: string, suffix = ""
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (response.status === 401) throw new Error("再度ログインしてください。");
+  if (response.status === 403) throw new Error("指定した案数を利用する権限がありません。");
   if (response.status === 404) throw new Error("旅行または開発用の最適化APIが利用できません。");
   if (response.status === 409) throw new Error("旅行の保存版が変更されたか、計算上限に達しました。");
   if (response.status === 422) throw new Error("旅行条件と営業時間・役割・宿泊候補を確認してください。");
@@ -187,8 +188,16 @@ async function optimizationRequest<T>(token: string, tripId: string, suffix = ""
 export function getOptimizationJob(token: string, tripId: string, signal?: AbortSignal) {
   return optimizationRequest<JobView | null>(token, tripId, "", "GET", undefined, signal);
 }
-export function startOptimizationJob(token: string, tripId: string, revision: number, windows: ActivityEvidence[], lodging_options: LodgingEvidence[] = []) {
-  return optimizationRequest<JobView>(token, tripId, "", "POST", { revision, requested_plans: 1, windows, lodging_options });
+export async function getOptimizationEntitlement(token: string, tripId: string, signal: AbortSignal): Promise<PlanEntitlement> {
+  const response = await fetch(apiBaseUrl + "/api/v1/trips/" + encodeURIComponent(tripId) + "/optimization-entitlement", {
+    headers: { Authorization: "Bearer " + token }, cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (!response.ok) throw new Error("利用権限を取得できませんでした。");
+  return checkedEntitlement(await response.json());
+}
+export function startOptimizationJob(token: string, tripId: string, revision: number, windows: ActivityEvidence[], lodging_options: LodgingEvidence[] = [], requested_plans = 1) {
+  return optimizationRequest<JobView>(token, tripId, "", "POST", { revision, requested_plans, windows, lodging_options });
 }
 export function cancelOptimizationJob(token: string, tripId: string, jobId: string) {
   return optimizationRequest<JobView>(token, tripId, "/" + encodeURIComponent(jobId), "DELETE");
