@@ -108,8 +108,12 @@ def exercise_ledger(
                             now - timedelta(seconds=1),
                             now + timedelta(minutes=10),
                         )
-                        record(replace(granted, event_id=uuid4(), grant_id=uuid4(), trip_id=uuid4()))
-                        expect(client.post(jobs, headers=headers, json=payload), 403, "unrelated grant")
+                        unrelated = replace(
+                            granted, event_id=uuid4(), grant_id=uuid4(), trip_id=uuid4()
+                        )
+                        record(unrelated)
+                        denied = client.post(jobs, headers=headers, json=payload)
+                        expect(denied, 403, "unrelated grant")
                         record(granted)
                         assert expect(client.get(access, headers=headers), 200, "paid").json() == {
                             "tier": "paid",
@@ -119,9 +123,8 @@ def exercise_ledger(
                             client.post(jobs, headers=headers, json=payload), 202, "paid submit"
                         ).json()
                         assert result["requested_plans"] == 2
-                        expect(
-                            client.post(jobs, headers=other_headers, json=payload), 404, "other submit"
-                        )
+                        denied = client.post(jobs, headers=other_headers, json=payload)
+                        expect(denied, 404, "other submit")
                         record(
                             replace(
                                 granted,
@@ -155,4 +158,4 @@ def exercise_ledger(
                         admin.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
     except psycopg.Error:
         raise RuntimeError("Disposable billing integration database operation failed") from None
-    print("Real Auth, local billing ledger, shared queue authorization and revocation checks passed")
+    print("Real Auth, billing ledger, queue authorization and revocation checks passed")
