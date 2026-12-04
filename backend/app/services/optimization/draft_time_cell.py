@@ -71,9 +71,7 @@ def prepare_trip(
         raise InputUnavailable("Only static driving is supported")
     if draft.meal_suggestions:
         raise InputUnavailable("Automatic meal candidate generation is not connected")
-    if any(
-        day.overnight is not None and day.overnight.mode != "booked" for day in draft.days
-    ):
+    if any(day.overnight is not None and day.overnight.mode != "booked" for day in draft.days):
         raise InputUnavailable("All overnight lodging must be fixed")
     assert draft.start_location is not None and draft.end_location is not None
 
@@ -146,9 +144,7 @@ def prepare_trip(
         )
     if set(mapping.values()) != set(sites):
         raise InputUnavailable("Opening windows or activity roles missing for a candidate")
-    if any(
-        not {"lunch", "dinner"} <= {a.kind for a in items} for items in activities.values()
-    ):
+    if any(not {"lunch", "dinner"} <= {a.kind for a in items} for items in activities.values()):
         raise InputUnavailable("The initial formulation requires lunch and dinner candidates daily")
     if monotonic() >= deadline:
         raise TimeoutError
@@ -174,9 +170,7 @@ def prepare_trip(
                 travel,
                 max_travel_minutes=day.max_travel_minutes,
             )
-            for day, (start, end, origin, destination) in zip(
-                draft.days, boundaries, strict=True
-            )
+            for day, (start, end, origin, destination) in zip(draft.days, boundaries, strict=True)
         ),
         mapping,
         required,

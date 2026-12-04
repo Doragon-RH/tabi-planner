@@ -124,9 +124,7 @@ def solve_days(
         with gp.Model("TimeIndexedTouristTrip") as model:
             model.Params.OutputFlag = 0
             model.Params.MIPGap = mip_gap
-            keys = [
-                (i, j) for i, network in enumerate(networks) for j in range(len(network.arcs))
-            ]
+            keys = [(i, j) for i, network in enumerate(networks) for j in range(len(network.arcs))]
             x = model.addVars(keys, vtype=gp.GRB.BINARY, name="x")
             model.setObjective(
                 gp.quicksum(

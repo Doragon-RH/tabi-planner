@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeJob, buildEvidence, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
+import { activeJob, buildEvidence, buildTripEvidence, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
 
 const candidates = [
   { id: "a", category: "restaurant", location: { name: "昼食" } },
@@ -34,4 +34,17 @@ test("job results require matching saved trip and revision", () => {
   assert.throws(() => checkedJob(queued, current, "different-job"));
   const done = checkedJob({ ...queued, state: "completed", result: { status: "infeasible", plans: [] } }, current);
   assert.equal(activeJob(done), false);
+});
+
+test("multiple day evidence keeps dates and prevents duplicate windows", () => {
+  const dates = ["2027-04-01", "2027-04-02"];
+  const rows = Object.fromEntries(Object.entries(inputs).map(([id, value]) => [
+    id, dates.map((day) => ({ ...value, day })),
+  ]));
+  const result = buildTripEvidence(candidates, dates, rows);
+  assert.equal(result.length, 6);
+  assert.equal(result.filter((w) => w.candidate_id === "c").length, 2);
+  assert.throws(() => buildTripEvidence(candidates, dates, { ...rows, a: [rows.a[0]] }), /2027-04-02/);
+  assert.throws(() => buildTripEvidence(candidates, dates, { ...rows, c: [...rows.c, rows.c[0]] }), /重複/);
+  assert.throws(() => buildTripEvidence(candidates, dates, { ...rows, c: [{ ...rows.c[0], day: "2027-04-03" }] }));
 });

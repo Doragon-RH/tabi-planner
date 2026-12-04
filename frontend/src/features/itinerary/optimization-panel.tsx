@@ -5,7 +5,7 @@ import { getOptimizationJob, startOptimizationJob, cancelOptimizationJob } from 
 import { browserAuth } from "@/lib/supabase";
 import type { TripDraft } from "../planning/types";
 import { ItineraryComparison } from "./itinerary-comparison";
-import { activeJob, buildEvidence, checkedJob, initialEvidence, type EvidenceInput, type JobView } from "./job-input";
+import { activeJob, buildTripEvidence, checkedJob, initialEvidence, type DatedEvidenceInput, type EvidenceInput, type JobView } from "./job-input";
 
 const field = "w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm";
 const button = "rounded-lg border border-emerald-800 px-3 py-2 text-sm font-medium disabled:opacity-50";
@@ -20,8 +20,8 @@ async function tokenFor(ownerId: string) {
 export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   draft: TripDraft; tripId: string; revision: number; ownerId: string;
 }) {
-  const [inputs, setInputs] = useState<Record<string, EvidenceInput>>(() =>
-    Object.fromEntries(draft.candidates.map((c) => [c.id, initialEvidence(c)])));
+  const [inputs, setInputs] = useState<Record<string, DatedEvidenceInput[]>>(() =>
+    Object.fromEntries(draft.candidates.map((c) => [c.id, [{ ...initialEvidence(c), day: draft.days[0]?.date ?? "" }]])));
   const [job, setJob] = useState<JobView | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,8 +30,10 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   const action = useRef(false);
   const epoch = useRef(0);
   const current = { tripId, revision };
-  const eligible = draft.days.length === 1 && draft.transport === "car" &&
+  const eligible = draft.days.length > 0 && draft.transport === "car" &&
+    draft.days.slice(0, -1).every((day) => day.overnight?.mode === "booked" && day.overnight.location?.latitude != null && day.overnight.location?.longitude != null) &&
     !draft.meal_suggestions && draft.candidates.length > 0;
+  const rowCount = Object.values(inputs).reduce((sum, rows) => sum + rows.length, 0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -64,8 +66,21 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [tripId, revision, ownerId, reload]);
 
-  function edit(id: string, patch: Partial<EvidenceInput>) {
-    setInputs((previous) => ({ ...previous, [id]: { ...previous[id], ...patch } }));
+  function edit(id: string, index: number, patch: Partial<DatedEvidenceInput>) {
+    setInputs((previous) => ({ ...previous, [id]: previous[id].map((row, i) => i === index ? { ...row, ...patch } : row) }));
+  }
+  function remove(id: string, index: number) {
+    setInputs((previous) => previous[id].length <= 1 ? previous : ({
+      ...previous, [id]: previous[id].filter((_, i) => i !== index),
+    }));
+  }
+  function add(id: string) {
+    const candidate = draft.candidates.find((c) => c.id === id);
+    if (!candidate) return;
+    setInputs((previous) => {
+      if (Object.values(previous).reduce((sum, rows) => sum + rows.length, 0) >= 300) return previous;
+      return { ...previous, [id]: [...previous[id], { ...initialEvidence(candidate), day: draft.days[0].date }] };
+    });
   }
 
   async function operate(run: () => Promise<JobView>) {
@@ -93,7 +108,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
     if (!eligible || !loaded || job || action.current) return;
     let windows;
     try {
-      windows = buildEvidence(draft.candidates, draft.days[0].date, inputs);
+      windows = buildTripEvidence(draft.candidates, draft.days.map((day) => day.date), inputs);
     } catch (err) {
       setError(err instanceof Error ? err.message : "入力を確認してください。");
       return;
@@ -114,27 +129,34 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   return (
     <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
       <h3 className="font-bold">旅程を計算する（開発用）</h3>
-      <p className="text-xs text-slate-600">保存済みの条件で単日・自動車・1案を計算します。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
-      {!eligible && <p className="text-sm text-amber-900">単日・自動車・食事自動提案なしの条件と訪問候補を設定し、保存してください。</p>}
+      <p className="text-xs text-slate-600">保存済みの条件で自動車・予約済み宿泊先固定・1案を計算します。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
+      {!eligible && <p className="text-sm text-amber-900">自動車・食事自動提案なしの条件と訪問候補を設定してください。複数日の旅行では各宿泊先の位置を確定し、保存してください。</p>}
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
       {eligible && loaded && !job && <form onSubmit={submit} className="space-y-3">
-        <p className="text-xs text-slate-600">各候補につき1つの営業時間・役割を指定します。昼食と夕食を各1回選ぶ制約があります。評価スコアは0〜100で指定し、食事は0です。</p>
+        <p className="text-xs text-slate-600">候補ごとに訪問可能な日付・営業区間・役割を指定します。各日で昼食と夕食を1回ずつ選びます。評価スコアは0〜100で、昼食・夕食は0です。未入力の日は選択対象になりませんが、休業とは限りません。</p>
         {draft.candidates.map((candidate) => {
-          const value = inputs[candidate.id];
-          const meal = value.kind === "lunch" || value.kind === "dinner";
+          const rows = inputs[candidate.id];
           return <fieldset key={candidate.id} className="space-y-2 rounded-lg border border-slate-200 p-3">
             <legend className="px-1 text-sm font-semibold">{candidate.location.name}</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="text-xs">活動の役割<select className={field} required value={value.kind} onChange={(e) => edit(candidate.id, { kind: e.target.value as EvidenceInput["kind"] })}>
+            {rows.map((value, index) => {
+              const meal = value.kind === "lunch" || value.kind === "dinner";
+              return <div key={index} className="grid gap-2 border-b border-slate-200 pb-3 sm:grid-cols-2">
+              {draft.days.length > 1 && <label className="text-xs">訪問可能日<select className={field} value={value.day} onChange={(e) => edit(candidate.id, index, { day: e.target.value })}>
+                {draft.days.map((day) => <option key={day.date} value={day.date}>{day.date}</option>)}
+              </select></label>}
+              <label className="text-xs">活動の役割<select className={field} required value={value.kind} onChange={(e) => edit(candidate.id, index, { kind: e.target.value as EvidenceInput["kind"] })}>
                 <option value="">選択してください</option><option value="sightseeing">観光</option><option value="lunch">昼食</option><option value="dinner">夕食</option><option value="cafe">喫茶・食べ歩き</option>
               </select></label>
-              <label className="text-xs">評価スコア<input className={field} type="number" min={0} max={100} step="any" required={!meal} disabled={meal} value={meal ? "0" : value.score} onChange={(e) => edit(candidate.id, { score: e.target.value })}/></label>
-              <label className="text-xs">営業開始<input className={field} type="time" required value={value.opens} onChange={(e) => edit(candidate.id, { opens: e.target.value })}/></label>
-              <label className="text-xs">営業終了<input className={field} type="text" inputMode="numeric" placeholder="18:00（24:00も可）" pattern="[0-9]{2}:[0-9]{2}" required value={value.closes} onChange={(e) => edit(candidate.id, { closes: e.target.value })}/></label>
-              <label className="text-xs sm:col-span-2">営業時間の確認元<input className={field} required maxLength={500} value={value.source} onChange={(e) => edit(candidate.id, { source: e.target.value })} placeholder="公式サイト・電話など"/></label>
-            </div>
+              <label className="text-xs">評価スコア<input className={field} type="number" min={0} max={100} step="any" required={!meal} disabled={meal} value={meal ? "0" : value.score} onChange={(e) => edit(candidate.id, index, { score: e.target.value })}/></label>
+              <label className="text-xs">営業開始<input className={field} type="time" required value={value.opens} onChange={(e) => edit(candidate.id, index, { opens: e.target.value })}/></label>
+              <label className="text-xs">営業終了<input className={field} type="text" inputMode="numeric" placeholder="18:00（24:00も可）" pattern="[0-9]{2}:[0-9]{2}" required value={value.closes} onChange={(e) => edit(candidate.id, index, { closes: e.target.value })}/></label>
+              <label className="text-xs sm:col-span-2">営業時間の確認元<input className={field} required maxLength={500} value={value.source} onChange={(e) => edit(candidate.id, index, { source: e.target.value })} placeholder="公式サイト・電話など"/></label>
+              {rows.length > 1 && <button type="button" className={button} onClick={() => remove(candidate.id, index)} disabled={busy}>この営業区間を削除</button>}
+            </div>;
+            })}
+            <button type="button" className={button} onClick={() => add(candidate.id)} disabled={busy || rowCount >= 300}>営業区間を追加</button>
           </fieldset>;
         })}
         <button type="submit" className={button + " bg-emerald-800 text-white"} disabled={busy}>最適化を開始</button>
