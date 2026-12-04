@@ -7,6 +7,7 @@ from app.api.planning import router as planning_router
 from app.api.routing import create_routing_router
 from app.api.trips import create_trips_router
 from app.core.config import Settings
+from app.core.http_limits import HostedRequestLimits
 from app.services.billing.local_test_grants import configured_test_grants
 from app.services.optimization.runtime_queue import configured_optimization_jobs
 
@@ -20,6 +21,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url="/openapi.json" if config.app_env == "local" else None,
     )
+    if config.app_env != "local":
+        application.add_middleware(HostedRequestLimits)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(config.cors_origins),

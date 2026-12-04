@@ -62,3 +62,10 @@ uv run --locked python -m scripts.release_preflight ../infrastructure/release-co
 Release Rollback Rehearsal CIはdevelop向けの関連変更と手動実行でのみ、PR基点と候補のバックエンドをロック済み依存から別々のDockerイメージとしてビルドする。手動実行では同じcommitを使用し、ラベルによって試験上のイメージIDを区別する。候補はpreviewとして別ポートで起動し、既存production相当のインスタンスを維持する。両方の起動・非root・認証なし拒否・CORSの相互隔離・ローカル機能無効化を実HTTPで検査した後、同一の候補イメージIDをproduction相当に昇格し、旧IDへ戻して再検証する。Cloud Run相当の環境でlocal設定なら起動を拒否することも確認する。
 
 この試験は127.0.0.1だけで、架空のドメインと設定値を使用する。クラウドの作成、push、秘密情報、実際のDNS/TLS/IAM、トラフィック配分、DBマイグレーションの後方互換・復旧、Cloudflareの公開ビルドは検証しない。起動確認はlivenessであって依存サービスのreadiness保証ではない。本番ではArtifact Registryの不変digest、環境別の実設定、Cloud Run revisionのトラフィック操作とDB互換性を別途検証する。これはリリース手順の一部を事前に反復可能にするローカル試験で、実際のデプロイは行わない。
+
+
+## 公開APIのリソース制限
+
+preview / production のASGI層で、アプリへの同時リクエストを1プロセス16件、ボディを2MiB、ボディ受信時間を10秒に制限する。Content-Lengthだけでなく分割受信の実サイズも検査し、過大入力413、受信期限408、同時実行上限503（Retry-After: 1）を返す。未完了・不正なボディを認証・DB・JSON処理に渡さない。CORS処理は外側に置き、許可Originに対する制限レスポンスにもCORSヘッダーを返す。低負荷のGET/HEAD /healthは生存確認として分離する。localは従来動作を維持する。
+
+これらは暫定の防御的な初期値で、実負荷試験後に調整する。プロセス単位の上限は利用者単位・全インスタンス共通のレート制限や厳密な費用上限ではない。公開前にCloud Runの同時実行数・最大インスタンス、入口側のレート制限、認証APIの利用枠を別途設定・測定する。公開設定の有効化・課金・契約は行わない。
