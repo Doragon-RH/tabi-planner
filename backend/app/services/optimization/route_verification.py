@@ -13,6 +13,8 @@ from app.services.optimization.contracts import Plan, SolveResult, validate_resu
 from app.services.planning import validate_draft
 from app.services.routing.contracts import (
     Coordinate,
+    RouteGeometry,
+    RouteGeometryProvider,
     RoutingProvider,
     RoutingUnavailable,
     TransitDetails,
@@ -39,6 +41,7 @@ class VerifiedLeg:
     duration_seconds: float
     distance_meters: float | None
     transit_details: TransitDetails | None = None
+    geometry: RouteGeometry | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +108,12 @@ def verify_plan_timing(
             return 0.0
         check_budget()
         try:
-            cost = provider.route(coordinate(current), coordinate(target), departed)
+            if isinstance(provider, RouteGeometryProvider):
+                cost = provider.route_with_geometry(
+                    coordinate(current), coordinate(target), departed
+                )
+            else:
+                cost = provider.route(coordinate(current), coordinate(target), departed)
         except (RoutingUnavailable, ValueError):
             issue(day, "route_unverified", f"{current.name} to {target.name}")
             return 0.0
@@ -128,6 +136,7 @@ def verify_plan_timing(
                 cost.duration_seconds,
                 cost.distance_meters,
                 cost.transit_details,
+                cost.geometry,
             )
         )
         if arrival > deadline:

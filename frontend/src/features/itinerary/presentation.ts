@@ -9,10 +9,13 @@ export type TransitSegment = {
   headsign: string | null; stay_on_board: boolean | null;
 };
 export type TransitDetails = { segments: TransitSegment[]; transfers: number | null };
+export type RoutePath = { mode: string; coordinates: [number, number][] };
+export type RouteGeometry = { paths: RoutePath[] };
 export type TravelLeg = {
   day: string; origin: string; destination: string; depart_at: string; arrive_at: string;
   duration_seconds: number; distance_meters: number | null;
   transit_details?: TransitDetails | null;
+  geometry?: RouteGeometry | null;
 };
 export type Plan = { visits: PlannedVisit[]; excluded: ExcludedCandidate[]; lodging?: PlannedLodging[]; travel_legs?: TravelLeg[] | null };
 export type SolveResult = {
@@ -68,6 +71,21 @@ function checkTransitDetails(details: TransitDetails, day: string, depart: numbe
   if (previous !== arrive) throw new Error("Incomplete transit details");
 }
 
+function checkGeometry(geometry: RouteGeometry) {
+  if (!Array.isArray(geometry.paths) || geometry.paths.length < 1 || geometry.paths.length > 12) throw new Error("Invalid route geometry");
+  let count = 0;
+  for (const path of geometry.paths) {
+    if (!path || typeof path.mode !== "string" || !/^[A-Z_]{1,32}$/.test(path.mode) ||
+        !Array.isArray(path.coordinates) || path.coordinates.length < 2) throw new Error("Invalid route path");
+    count += path.coordinates.length;
+    if (count > 1200 || path.coordinates.some((point) => !Array.isArray(point) || point.length !== 2 ||
+      typeof point[0] !== "number" || typeof point[1] !== "number" ||
+      !Number.isFinite(point[0]) || !Number.isFinite(point[1]) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 85)) {
+      throw new Error("Invalid route coordinate");
+    }
+  }
+}
+
 function checkTravelLeg(leg: TravelLeg, day: string) {
   if (leg.day !== day || typeof leg.origin !== "string" || !leg.origin.trim() ||
       typeof leg.destination !== "string" || !leg.destination.trim() ||
@@ -80,6 +98,11 @@ function checkTravelLeg(leg: TravelLeg, day: string) {
     throw new Error("Inconsistent travel duration");
   }
   if (leg.transit_details != null) checkTransitDetails(leg.transit_details, day, depart, arrive);
+  if (leg.geometry != null) checkGeometry(leg.geometry);
+  if (leg.geometry != null && leg.transit_details != null &&
+      leg.geometry.paths.map((path) => path.mode).join(",") !== leg.transit_details.segments.map((segment) => segment.mode).join(",")) {
+    throw new Error("Route shape does not match transit details");
+  }
   return { depart, arrive };
 }
 

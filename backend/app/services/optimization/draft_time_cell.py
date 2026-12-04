@@ -327,6 +327,7 @@ class DraftTimeCellSolver:
                     duration_seconds=leg.duration_seconds,
                     distance_meters=leg.distance_meters,
                     transit_details=leg.transit_details,
+                    geometry=leg.geometry,
                 )
                 for leg in verification.legs
             ]

@@ -54,9 +54,14 @@ def encode_result(result: SolveResult) -> bytes:
     payload = result.model_dump_json().encode("utf-8")
     if len(payload) <= MAX_RESULT_BYTES:
         return payload
-    # Optional segment evidence must not overflow the bounded IPC response.
-    # Preserve the checked aggregate times and distances, not a partial segment chain.
+    # Drop optional shapes before transit directions when the IPC budget is exceeded.
     reduced = result.model_copy(deep=True)
+    for plan in reduced.plans:
+        for leg in plan.travel_legs or []:
+            leg.geometry = None
+    payload = reduced.model_dump_json().encode("utf-8")
+    if len(payload) <= MAX_RESULT_BYTES:
+        return payload
     for plan in reduced.plans:
         for leg in plan.travel_legs or []:
             leg.transit_details = None

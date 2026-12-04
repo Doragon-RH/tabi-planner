@@ -3,11 +3,14 @@
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
-from typing import Protocol
+from typing import Annotated, Protocol, Self, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
 
 MAX_TRANSIT_SEGMENTS = 12
+MAX_ROUTE_POINTS = 1200
+Longitude = Annotated[StrictFloat, Field(ge=-180, le=180, allow_inf_nan=False)]
+Latitude = Annotated[StrictFloat, Field(ge=-85, le=85, allow_inf_nan=False)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,11 +64,33 @@ class TransitDetails(BaseModel):
             raise ValueError("Transit details do not cover the reported journey")
 
 
+class RoutePath(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: str = Field(pattern=r"^[A-Z_]{1,32}$")
+    coordinates: tuple[tuple[Longitude, Latitude], ...] = Field(
+        min_length=2, max_length=MAX_ROUTE_POINTS
+    )
+
+
+class RouteGeometry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    paths: tuple[RoutePath, ...] = Field(min_length=1, max_length=MAX_TRANSIT_SEGMENTS)
+
+    @model_validator(mode="after")
+    def limit_points(self) -> Self:
+        if sum(len(path.coordinates) for path in self.paths) > MAX_ROUTE_POINTS:
+            raise ValueError("Route geometry point limit exceeded")
+        return self
+
+
 @dataclass(frozen=True, slots=True)
 class TravelCost:
     duration_seconds: float
     distance_meters: float | None
     transit_details: TransitDetails | None = None
+    geometry: RouteGeometry | None = None
 
     def __post_init__(self) -> None:
         if not isfinite(self.duration_seconds) or self.duration_seconds < 0:
@@ -85,4 +110,13 @@ class RoutingProvider(Protocol):
         self, origin: Coordinate, destination: Coordinate, departure: datetime
     ) -> TravelCost | None:
         """None means the provider has determined that there is no route."""
+        ...
+
+
+@runtime_checkable
+class RouteGeometryProvider(Protocol):
+    def route_with_geometry(
+        self, origin: Coordinate, destination: Coordinate, departure: datetime
+    ) -> TravelCost | None:
+        """Get timing and optional geometry from the same selected route."""
         ...

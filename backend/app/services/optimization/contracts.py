@@ -9,7 +9,7 @@ from pydantic import Field
 
 from app.domain.planning import MAX_CANDIDATES, MAX_TRIP_DAYS, DomainModel, Location, TripDraft
 from app.services.planning import validate_draft
-from app.services.routing.contracts import TransitDetails
+from app.services.routing.contracts import RouteGeometry, TransitDetails
 
 SolveStatus = Literal["feasible", "infeasible", "no_solution_found", "failed"]
 
@@ -42,6 +42,7 @@ class PlannedTravelLeg(DomainModel):
     duration_seconds: float = Field(ge=0, allow_inf_nan=False)
     distance_meters: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     transit_details: TransitDetails | None = None
+    geometry: RouteGeometry | None = None
 
 
 class Plan(DomainModel):
@@ -197,6 +198,16 @@ def validate_travel_legs(draft: TripDraft, plan: Plan) -> None:
                 if draft.transport != "public_transport":
                     raise ValueError("Transit details require public transport")
                 leg.transit_details.validate_window(leg.depart_at, leg.arrive_at)
+            if leg.geometry is not None:
+                if draft.transport == "car" and any(
+                    path.mode != "CAR" for path in leg.geometry.paths
+                ):
+                    raise ValueError("Route geometry mode does not match driving itinerary")
+                if draft.transport == "public_transport" and leg.transit_details is not None:
+                    if tuple(path.mode for path in leg.geometry.paths) != tuple(
+                        segment.mode for segment in leg.transit_details.segments
+                    ):
+                        raise ValueError("Route geometry modes do not match transit segments")
             total += leg.duration_seconds
             if visit is not None:
                 arrival = datetime.combine(day.date, visit.arrival, tzinfo=jst)
