@@ -20,6 +20,10 @@ class JobConflict(RuntimeError):
     pass
 
 
+class QueueUnavailable(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class OptimizationJob:
     id: UUID
