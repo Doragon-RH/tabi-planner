@@ -32,9 +32,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(create_places_router())
     jobs = configured_local_jobs() if config.app_env == "local" else None
     grants = configured_test_grants() if jobs is not None and config.app_env == "local" else None
-    application.include_router(
-        create_trips_router(jobs=jobs, grant_source=grants.grants_for if grants is not None else None)
-    )
+    grant_source = grants.grants_for if grants is not None else None
+    application.include_router(create_trips_router(jobs=jobs, grant_source=grant_source))
     application.include_router(create_routing_router(enabled=config.app_env == "local"))
     return application
 
