@@ -71,12 +71,18 @@ def fake_driver(*, privileged: bool = False) -> MagicMock:
     driver = MagicMock()
     driver.Error = DriverError
     conn = driver.connect.return_value.__enter__.return_value
+
     # The first query that reads pg_roles checks all privilege bits.
     def execute(statement: str, parameters=()):
         cursor = MagicMock()
         if "pg_catalog.pg_roles" in statement:
             cursor.fetchone.return_value = (
-                "tabi_queue_api", privileged, False, False, False, False,
+                "tabi_queue_api",
+                privileged,
+                False,
+                False,
+                False,
+                False,
             )
         elif "current_user::text" in statement:
             cursor.fetchone.return_value = ("tabi_queue_service", "tabi_queue_api")

@@ -80,9 +80,7 @@ def checked_queue_role(connection: Any, login_name: str) -> Session:
     if login != (login_name, False, False, False, False, False):
         raise DatabaseFailure()
     connection.execute("set local role tabi_queue_service")
-    identity = connection.execute(
-        "select current_user::text, session_user::text"
-    ).fetchone()
+    identity = connection.execute("select current_user::text, session_user::text").fetchone()
     if identity != ("tabi_queue_service", login_name):
         raise DatabaseFailure()
     return Session(connection)
