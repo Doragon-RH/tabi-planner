@@ -9,6 +9,8 @@ on:
       - "backend/app/services/routing/contracts.py"
       - "backend/app/services/routing/geometry.py"
       - "backend/scripts/otp_smoke.py"
+      - "backend/scripts/otp_solver_integration.py"
+      - "backend/app/services/optimization/**"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
       - ".github/workflows/otp-ci.yml"
@@ -33,6 +35,7 @@ jobs:
         run: |
           python -m pip install uv==0.13.12
           uv sync --locked
+          uv pip install --no-deps gurobipy==14.0.0
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y osmium-tool
           osmium --version
@@ -63,7 +66,10 @@ jobs:
           exit 1
       - name: Verify actual OTP GTFS GraphQL and timetable waiting
         working-directory: backend
-        run: uv run --locked python -m scripts.otp_smoke verify
+        run: uv run --no-sync python -m scripts.otp_smoke verify
+      - name: Verify timetable-aware optimization and durable worker results
+        working-directory: backend
+        run: uv run --no-sync python -m scripts.otp_solver_integration
       - name: Cleanup
         if: always()
         run: |
