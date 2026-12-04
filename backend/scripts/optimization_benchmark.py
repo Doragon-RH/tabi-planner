@@ -62,9 +62,7 @@ def benchmark() -> list[Sample]:
             if not graph.arcs:
                 raise AssertionError("Synthetic graph unexpectedly has no path")
             if size > 5:
-                samples.append(
-                    Sample(f"{mode}-{size}", mode, size + 2, len(graph.arcs), elapsed)
-                )
+                samples.append(Sample(f"{mode}-{size}", mode, size + 2, len(graph.arcs), elapsed))
                 continue
             started = monotonic()
             result = solve_day(day, time_limit=10, mip_gap=0)
