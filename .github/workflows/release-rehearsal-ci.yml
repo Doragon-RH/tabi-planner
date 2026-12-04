@@ -1,0 +1,33 @@
+name: Release Rollback Rehearsal
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "backend/Dockerfile"
+      - "backend/uv.lock"
+      - "backend/app/core/config.py"
+      - "backend/app/main.py"
+      - "backend/scripts/release-rehearsal.sh"
+      - ".github/workflows/release-rehearsal-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-image-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: baseline
+          persist-credentials: false
+      - name: Rehearse local preview, promotion and rollback
+        run: sh candidate/backend/scripts/release-rehearsal.sh baseline/backend candidate/backend

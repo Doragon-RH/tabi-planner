@@ -55,3 +55,10 @@ uv run --locked python -m scripts.release_preflight ../infrastructure/release-co
 公式参照: https://supabase.com/docs/guides/getting-started/api-keys
 
 まだクラウドの構築、実環境設定やデプロイ・ロールバック・E2Eは行っていない。
+
+
+## イメージ切替・ロールバックのローカル試験
+
+Release Rollback Rehearsal CIはdevelop向けの関連変更と手動実行でのみ、PR基点と候補のバックエンドをロック済み依存から別々のDockerイメージとしてビルドする。手動実行では同じcommitを使用し、ラベルによって試験上のイメージIDを区別する。候補はpreviewとして別ポートで起動し、既存production相当のインスタンスを維持する。両方の起動・非root・認証なし拒否・CORSの相互隔離・ローカル機能無効化を実HTTPで検査した後、同一の候補イメージIDをproduction相当に昇格し、旧IDへ戻して再検証する。Cloud Run相当の環境でlocal設定なら起動を拒否することも確認する。
+
+この試験は127.0.0.1だけで、架空のドメインと設定値を使用する。クラウドの作成、push、秘密情報、実際のDNS/TLS/IAM、トラフィック配分、DBマイグレーションの後方互換・復旧、Cloudflareの公開ビルドは検証しない。起動確認はlivenessであって依存サービスのreadiness保証ではない。本番ではArtifact Registryの不変digest、環境別の実設定、Cloud Run revisionのトラフィック操作とDB互換性を別途検証する。これはリリース手順の一部を事前に反復可能にするローカル試験で、実際のデプロイは行わない。
