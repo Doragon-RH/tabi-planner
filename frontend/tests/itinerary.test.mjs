@@ -53,3 +53,17 @@ test("invalid and overlapping visit times are rejected", () => {
     { candidate_id: "b", day: "2027-04-01", arrival: "10:30", departure: "11:30" },
   ], excluded: [] }, candidates));
 });
+
+test("suggested lodging is shown for the correct date without claiming a booking", () => {
+  const location = { name: "宿泊エリアA", latitude: 35, longitude: 135 };
+  const days = [{ date: "2027-04-01", overnight: { mode: "undecided", location: null } }];
+  const stay = { day: days[0].date, location, mode: "suggested", source: "fixture" };
+  const view = presentPlan({ ...plan, lodging: [stay] }, candidates, days);
+  assert.equal(view.days[0].lodging.mode, "suggested");
+  assert.equal(view.days[0].lodging.location.name, location.name);
+  assert.throws(() => presentPlan(plan, candidates, days));
+  assert.throws(() => presentPlan({ ...plan, lodging: [{ ...stay, mode: "booked" }] }, candidates, days));
+  const booked = [{ date: days[0].date, overnight: { mode: "booked", location } }];
+  assert.equal(presentPlan(plan, candidates, booked).days[0].lodging.mode, "booked");
+  assert.throws(() => presentPlan({ ...plan, lodging: [stay] }, candidates, booked));
+});

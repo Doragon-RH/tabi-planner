@@ -1,4 +1,4 @@
-import type { Candidate } from "../planning/types";
+import type { Candidate, Location, TravelDay } from "../planning/types";
 import type { SolveResult, TripVersion } from "./presentation";
 
 export type ActivityKind = "sightseeing" | "lunch" | "dinner" | "cafe";
@@ -8,6 +8,40 @@ export type ActivityEvidence = {
   candidate_id: string; day: string; kind: ActivityKind;
   opens: number; closes: number; score: number; source: string;
 };
+export type LodgingInput = { location: Location | null; source: string };
+export type LodgingEvidence = { day: string; location: Location; source: string };
+export const MAX_LODGING_PER_NIGHT = 4;
+export const MAX_LODGING_OPTIONS = 40;
+
+export function buildLodgingEvidence(days: TravelDay[], inputs: Record<string, LodgingInput[]>): LodgingEvidence[] {
+  const nights = days.filter((day) => day.overnight?.mode === "undecided");
+  if (Object.keys(inputs).some((date) => !nights.some((day) => day.date === date))) {
+    throw new Error("未予約の宿泊日以外に候補が指定されています。");
+  }
+  const evidence: LodgingEvidence[] = [];
+  for (const night of nights) {
+    const rows = inputs[night.date] ?? [];
+    if (!rows.length || rows.length > MAX_LODGING_PER_NIGHT) throw new Error(night.date + "の宿泊候補を1〜4件入力してください。");
+    const points = new Set<string>();
+    const ids = new Set<string>();
+    for (const row of rows) {
+      const place = row.location;
+      if (!place?.name.trim() || place.latitude == null || place.longitude == null ||
+          !Number.isFinite(place.latitude) || !Number.isFinite(place.longitude) ||
+          Math.abs(place.latitude) > 90 || Math.abs(place.longitude) > 180 || !row.source.trim()) {
+        throw new Error(night.date + "の宿泊候補の名前・座標・確認元を入力してください。");
+      }
+      const key = JSON.stringify([place.latitude, place.longitude]);
+      if (points.has(key) || (place.catalog_id && ids.has(place.catalog_id))) throw new Error("同じ宿泊候補が重複しています。");
+      points.add(key);
+      if (place.catalog_id) ids.add(place.catalog_id);
+      evidence.push({ day: night.date, location: { ...place, name: place.name.trim() }, source: row.source.trim() });
+    }
+  }
+  if (evidence.length > MAX_LODGING_OPTIONS) throw new Error("宿泊候補は開発用上限40件までです。");
+  return evidence;
+}
+
 export type JobState = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type JobView = {
   id: string; trip_id: string; revision: number; state: JobState; result: SolveResult | null;

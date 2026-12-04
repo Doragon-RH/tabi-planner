@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { priorityLabels, type Candidate } from "../planning/types";
+import { priorityLabels, type Candidate, type TravelDay } from "../planning/types";
 import { isCurrentResult, presentPlan, resultMessages, type SolveResult, type TripVersion } from "./presentation";
 
-export function ItineraryComparison({ result, candidates, calculated, current, onReplan }: {
+export function ItineraryComparison({ result, candidates, travelDays, calculated, current, onReplan }: {
   result: SolveResult;
   candidates: Candidate[];
+  travelDays?: TravelDay[];
   calculated: TripVersion;
   current: TripVersion;
   onReplan?: () => void;
@@ -26,7 +27,7 @@ export function ItineraryComparison({ result, candidates, calculated, current, o
   }
   let plans: ReturnType<typeof presentPlan>[];
   try {
-    plans = result.plans.map((plan) => presentPlan(plan, candidates));
+    plans = result.plans.map((plan) => presentPlan(plan, candidates, travelDays));
   } catch {
     return <p role="alert">訪問候補と計算結果が一致しません。再計算してください。</p>;
   }
@@ -36,7 +37,7 @@ export function ItineraryComparison({ result, candidates, calculated, current, o
     <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5">
       <div>
         <h2 className="text-xl font-bold">旅行プラン</h2>
-        <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動時間・営業時間・宿泊の検証情報はこの結果契約には含まれていません。</p>
+        <p className="mt-2 text-sm text-slate-600">候補の採否と訪問順を比較できます。移動時間や営業時間の詳細な検証情報はまだ表示していません。提案宿泊地の空室・料金・チェックイン時間は未確認です。</p>
       </div>
       <div className="flex flex-wrap gap-2" aria-label="プラン選択">
         {plans.map((item, i) => (
@@ -62,6 +63,11 @@ export function ItineraryComparison({ result, candidates, calculated, current, o
               </li>
             ))}
           </ol>
+          {day.lodging && <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+            <p className="text-xs">{day.lodging.mode === "booked" ? "予約済み宿泊先（固定）" : "提案宿泊地（未予約）"}</p>
+            <p className="font-medium">{day.lodging.location.name}</p>
+            {day.lodging.mode === "suggested" && <p className="text-xs text-slate-600">確認元: {day.lodging.source} ／ 空室・料金未確認</p>}
+          </div>}
         </div>
       ))}
       <div className="rounded-xl bg-slate-50 p-4">

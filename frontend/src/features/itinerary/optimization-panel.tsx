@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getOptimizationJob, startOptimizationJob, cancelOptimizationJob } from "@/lib/api";
 import { browserAuth } from "@/lib/supabase";
 import type { TripDraft } from "../planning/types";
+import { LodgingOptions } from "./lodging-options";
 import { ItineraryComparison } from "./itinerary-comparison";
-import { activeJob, buildTripEvidence, checkedJob, initialEvidence, type DatedEvidenceInput, type EvidenceInput, type JobView } from "./job-input";
+import { activeJob, buildTripEvidence, buildLodgingEvidence, checkedJob, initialEvidence, type DatedEvidenceInput, type EvidenceInput, type JobView, type LodgingInput } from "./job-input";
 
 const field = "w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm";
 const button = "rounded-lg border border-emerald-800 px-3 py-2 text-sm font-medium disabled:opacity-50";
@@ -22,6 +23,10 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
 }) {
   const [inputs, setInputs] = useState<Record<string, DatedEvidenceInput[]>>(() =>
     Object.fromEntries(draft.candidates.map((c) => [c.id, [{ ...initialEvidence(c), day: draft.days[0]?.date ?? "" }]])));
+  const [lodgingInputs, setLodgingInputs] = useState<Record<string, LodgingInput[]>>(() =>
+    Object.fromEntries(draft.days.filter((day) => day.overnight?.mode === "undecided").map((day) => [
+      day.date, [{ location: null, source: "" }],
+    ])));
   const [job, setJob] = useState<JobView | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,7 +36,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   const epoch = useRef(0);
   const current = { tripId, revision };
   const eligible = draft.days.length > 0 && draft.transport === "car" &&
-    draft.days.slice(0, -1).every((day) => day.overnight?.mode === "booked" && day.overnight.location?.latitude != null && day.overnight.location?.longitude != null) &&
+    draft.days.slice(0, -1).every((day) => day.overnight?.mode === "undecided" || (day.overnight?.mode === "booked" && day.overnight.location?.latitude != null && day.overnight.location?.longitude != null)) &&
     !draft.meal_suggestions && draft.candidates.length > 0;
   const rowCount = Object.values(inputs).reduce((sum, rows) => sum + rows.length, 0);
 
@@ -106,15 +111,16 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!eligible || !loaded || job || action.current) return;
-    let windows;
+    let windows, lodging;
     try {
       windows = buildTripEvidence(draft.candidates, draft.days.map((day) => day.date), inputs);
+      lodging = buildLodgingEvidence(draft.days, lodgingInputs);
     } catch (err) {
       setError(err instanceof Error ? err.message : "入力を確認してください。");
       return;
     }
     void operate(async () => checkedJob(
-      await startOptimizationJob(await tokenFor(ownerId), tripId, revision, windows), current
+      await startOptimizationJob(await tokenFor(ownerId), tripId, revision, windows, lodging), current
     ));
   }
 
@@ -129,12 +135,13 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   return (
     <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
       <h3 className="font-bold">旅程を計算する（開発用）</h3>
-      <p className="text-xs text-slate-600">保存済みの条件で自動車・予約済み宿泊先固定・1案を計算します。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
-      {!eligible && <p className="text-sm text-amber-900">自動車・食事自動提案なしの条件と訪問候補を設定してください。複数日の旅行では各宿泊先の位置を確定し、保存してください。</p>}
+      <p className="text-xs text-slate-600">保存済みの条件で自動車・1案を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
+      {!eligible && <p className="text-sm text-amber-900">自動車・食事自動提案なしの条件と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>
       {eligible && loaded && !job && <form onSubmit={submit} className="space-y-3">
+        <LodgingOptions days={draft.days} inputs={lodgingInputs} onChange={setLodgingInputs} busy={busy} />
         <p className="text-xs text-slate-600">候補ごとに訪問可能な日付・営業区間・役割を指定します。各日で昼食と夕食を1回ずつ選びます。評価スコアは0〜100で、昼食・夕食は0です。未入力の日は選択対象になりませんが、休業とは限りません。</p>
         {draft.candidates.map((candidate) => {
           const rows = inputs[candidate.id];
@@ -164,7 +171,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
       {loaded && job && <div className="space-y-3">
         <p role="status" className="text-sm font-medium">{labels[job.state]}</p>
         {activeJob(job) && <button type="button" className={button} disabled={busy} onClick={cancel}>計算を取り消す</button>}
-        {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
+        {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} travelDays={draft.days} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
         {!activeJob(job) && <p className="text-xs text-slate-600">再計画する場合は条件を見直し、旅行を再保存してください。同じ保存版の計算は重複実行しません。</p>}
       </div>}
     </section>

@@ -40,11 +40,13 @@ const cors = {
 
 test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
 
-for (const multi of [false, true]) {
-test(`saved ${multi ? "multi-day" : "single-day"} trip can generate and recover a plan without showing stale results`, async ({ page }) => {
+for (const scenario of ["single", "fixed", "undecided"]) {
+const multi = scenario !== "single";
+const undecided = scenario === "undecided";
+test(`saved ${scenario} trip can generate and recover a plan without showing stale results`, async ({ page }) => {
   const next = "2027-04-02";
   const saved = multi ? { ...trip, draft: { ...draft, date_end: next, days: [
-    { ...draft.days[0], overnight: { mode: "booked", location: depot } },
+    { ...draft.days[0], overnight: undecided ? { mode: "undecided", location: null } : { mode: "booked", location: depot } },
     { ...draft.days[0], date: next },
   ] } } : trip;
   // Browser/API contract test only; no real Auth service, database, route engine or solver.
@@ -78,6 +80,11 @@ test(`saved ${multi ? "multi-day" : "single-day"} trip can generate and recover 
         const body = req.postDataJSON();
         expect(body.revision).toBe(1);
         expect(body.requested_plans).toBe(1);
+        expect(body.lodging_options).toHaveLength(undecided ? 1 : 0);
+        if (undecided) {
+          expect(body.lodging_options[0].day).toBe(date);
+          expect(body.lodging_options[0].location.name).toBe("宿泊エリアA");
+        }
         expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(multi ? ["lunch", "lunch", "sightseeing", "dinner", "dinner", "sightseeing"] : roles);
         if (multi) expect(body.windows.filter((w: { day: string }) => w.day === next)).toHaveLength(2);
         expect(body.windows[0].score).toBe(0);
@@ -102,6 +109,14 @@ test(`saved ${multi ? "multi-day" : "single-day"} trip can generate and recover 
   };
   await openSaved();
   const section = page.getByRole("region", { name: "旅程の計算" });
+  if (undecided) {
+    const options = section.getByRole("region", { name: "未予約の宿泊候補" });
+    await options.getByLabel("宿泊候補 1", { exact: true }).fill("宿泊エリアA");
+    await options.getByText("位置情報（経路計算の検証用・後から入力可能）", { exact: true }).click();
+    await options.getByLabel("緯度", { exact: true }).fill("35.1");
+    await options.getByLabel("経度", { exact: true }).fill("135");
+    await options.getByLabel("宿泊候補の確認元").fill("fixture");
+  }
   for (let i = 0; i < names.length; i++) {
     const group = section.getByRole("group", { name: names[i], exact: true });
     await group.getByLabel("活動の役割").selectOption(roles[i]);
