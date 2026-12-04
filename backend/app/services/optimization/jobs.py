@@ -97,9 +97,7 @@ class InMemoryJobStore:
             self._jobs[job.id] = updated
             return copy_job(updated)
 
-    def complete(
-        self, owner_id: UUID, job_id: UUID, result: SolveResult
-    ) -> OptimizationJob:
+    def complete(self, owner_id: UUID, job_id: UUID, result: SolveResult) -> OptimizationJob:
         with self._lock:
             job = self._owned(owner_id, job_id)
             if job.state != "running":
