@@ -36,6 +36,7 @@ class DayInput:
     slot: int = 15
     penalty_per_minute: float = 0.015
     max_travel_minutes: int | None = None
+    required_sites: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,10 @@ def build_network(day: DayInput) -> Network:
     ids = {a.id for a in day.activities}
     if len(ids) != len(day.activities) or ids & {"START", "END"}:
         raise ValueError("duplicate or reserved activity ID")
-    sites = {a.site for a in day.activities} | {day.origin, day.destination}
+    activity_sites = {a.site for a in day.activities}
+    if not day.required_sites <= activity_sites:
+        raise ValueError("mandatory site has no activity")
+    sites = activity_sites | {day.origin, day.destination}
     for i in sites:
         for j in sites:
             if i == j:
