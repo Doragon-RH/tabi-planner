@@ -247,3 +247,20 @@ def test_verified_first_plan_survives_later_route_failure() -> None:
     assert result.alternative_search == "incomplete"
     assert len(result.plans) == 1
     assert result.plans[0].travel_legs is not None
+
+
+def test_replan_new_mandatory_visit_is_not_silently_excluded() -> None:
+    pytest.importorskip("gurobipy")
+    draft, windows = fixture()
+    original = DraftTimeCellSolver(draft, windows, MatrixFixture()).solve(
+        draft, max_plans=1, deadline=monotonic() + 10
+    )
+    assert original.status == "feasible"
+    assert original.plans[0].excluded[0].candidate_id == draft.candidates[3].id
+    revised = draft.model_copy(deep=True)
+    revised.candidates[3].priority = "must"
+    result = DraftTimeCellSolver(revised, windows, MatrixFixture()).solve(
+        revised, max_plans=1, deadline=monotonic() + 10
+    )
+    assert result.status == "infeasible"
+    assert result.plans == []
