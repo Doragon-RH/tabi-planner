@@ -1,7 +1,8 @@
 import json
 import os
+from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
@@ -9,6 +10,7 @@ from pydantic import Field
 from app.api.recommendations import create_recommendations_router
 from app.domain.planning import Category, DomainModel
 from app.services.places.catalog import CatalogPlace, PlaceCatalog
+from app.services.places.opening_hours import weekly_windows
 
 
 class SearchPlace(DomainModel):
@@ -41,6 +43,20 @@ class SearchPlace(DomainModel):
             opening_hours=place.opening_hours,
             source_url=place.source_url,
         )
+
+
+class OpeningWindow(DomainModel):
+    opens: int = Field(ge=0, lt=1440)
+    closes: int = Field(gt=0, le=1440)
+
+
+class OpeningHoursResponse(DomainModel):
+    place: SearchPlace
+    day: date
+    status: Literal["weekly_windows", "no_weekly_window", "unknown"]
+    reason: Literal["weekly_pattern", "missing", "unsupported_syntax", "unsupported_source"]
+    windows: list[OpeningWindow] = Field(default_factory=list, max_length=8)
+    source_label: str | None = Field(default=None, max_length=500)
 
 
 class MealPoint(DomainModel):
@@ -138,6 +154,36 @@ def create_places_router(catalog: PlaceCatalog | None = None) -> APIRouter:
                 SearchPlace.from_catalog(place)
                 for place in active_catalog().search(q, region=region, lodging=True, limit=limit)
             ]
+        )
+
+    @router.get("/opening-hours", response_model=OpeningHoursResponse)
+    def opening_hours(
+        catalog_id: Annotated[str, Query(min_length=1, max_length=200)],
+        day: date,
+    ) -> OpeningHoursResponse:
+        record = active_catalog().get(catalog_id)
+        if record is None:
+            raise HTTPException(404, "Facility not found in configured catalog")
+        place = SearchPlace.from_catalog(record)
+        if record.source != "osm" or record.is_lodging:
+            return OpeningHoursResponse(
+                place=place, day=day, status="unknown", reason="unsupported_source"
+            )
+        if not record.opening_hours:
+            return OpeningHoursResponse(place=place, day=day, status="unknown", reason="missing")
+        windows = weekly_windows(record.opening_hours, day)
+        if windows is None:
+            return OpeningHoursResponse(
+                place=place, day=day, status="unknown", reason="unsupported_syntax"
+            )
+        label = f"OSM opening_hours（記載値・未確認） / {record.catalog_id} / {record.dataset_version}"
+        return OpeningHoursResponse(
+            place=place,
+            day=day,
+            status="weekly_windows" if windows else "no_weekly_window",
+            reason="weekly_pattern",
+            windows=[OpeningWindow(opens=start, closes=end) for start, end in windows],
+            source_label=label if windows else None,
         )
 
     @router.get("/catalog", response_model=SearchPlace)

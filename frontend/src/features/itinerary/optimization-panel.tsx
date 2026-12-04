@@ -5,6 +5,8 @@ import { getOptimizationJob, getOptimizationEntitlement, startOptimizationJob, c
 import { browserAuth } from "@/lib/supabase";
 import type { TripDraft } from "../planning/types";
 import { LodgingOptions } from "./lodging-options";
+import { OpeningHoursLookup } from "./opening-hours-lookup";
+import { HOURS_SOURCE_PREFIX } from "./opening-hours-input";
 import { ItineraryComparison } from "./itinerary-comparison";
 import { activeJob, buildTripEvidence, buildLodgingEvidence, checkedJob, initialEvidence, type DatedEvidenceInput, type EvidenceInput, type JobView, type LodgingInput, type PlanEntitlement } from "./job-input";
 
@@ -80,7 +82,17 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
   }, [tripId, revision, ownerId, reload]);
 
   function edit(id: string, index: number, patch: Partial<DatedEvidenceInput>) {
-    setInputs((previous) => ({ ...previous, [id]: previous[id].map((row, i) => i === index ? { ...row, ...patch } : row) }));
+    setInputs((previous) => ({
+      ...previous,
+      [id]: previous[id].map((row, i) => {
+        if (i !== index) return row;
+        const changedHours = (patch.day !== undefined && patch.day !== row.day) ||
+          (patch.opens !== undefined && patch.opens !== row.opens) ||
+          (patch.closes !== undefined && patch.closes !== row.closes);
+        const clearSource = changedHours && patch.source === undefined && row.source.startsWith(HOURS_SOURCE_PREFIX);
+        return { ...row, ...(clearSource ? { source: "" } : {}), ...patch };
+      }),
+    }));
   }
   function remove(id: string, index: number) {
     setInputs((previous) => previous[id].length <= 1 ? previous : ({
@@ -172,6 +184,9 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
                 <option value="">選択してください</option><option value="sightseeing">観光</option><option value="lunch">昼食</option><option value="dinner">夕食</option><option value="cafe">喫茶・食べ歩き</option>
               </select></label>
               <label className="text-xs">評価スコア<input className={field} type="number" min={0} max={100} step="any" required={!meal} disabled={meal} value={meal ? "0" : value.score} onChange={(e) => edit(candidate.id, index, { score: e.target.value })}/></label>
+              <OpeningHoursLookup key={JSON.stringify([candidate.location, value.day])}
+                location={candidate.location} day={value.day} disabled={busy}
+                onSelect={(patch) => edit(candidate.id, index, patch)}/>
               <label className="text-xs">営業開始<input className={field} type="time" required value={value.opens} onChange={(e) => edit(candidate.id, index, { opens: e.target.value })}/></label>
               <label className="text-xs">営業終了<input className={field} type="text" inputMode="numeric" placeholder="18:00（24:00も可）" pattern="[0-9]{2}:[0-9]{2}" required value={value.closes} onChange={(e) => edit(candidate.id, index, { closes: e.target.value })}/></label>
               <label className="text-xs sm:col-span-2">営業時間の確認元<input className={field} required maxLength={500} value={value.source} onChange={(e) => edit(candidate.id, index, { source: e.target.value })} placeholder="公式サイト・電話など"/></label>
