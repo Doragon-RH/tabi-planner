@@ -70,6 +70,22 @@ class Session:
             return tuple(result)
 
 
+def checked_queue_role(connection: Any, login_name: str) -> Session:
+    # Verify the real authenticated role; never trust the username string alone.
+    login = connection.execute(
+        "select rolname, rolsuper, rolbypassrls, rolcreaterole, "
+        "rolcreatedb, rolinherit from pg_catalog.pg_roles "
+        "where rolname = session_user and current_user = session_user"
+    ).fetchone()
+    if login != (login_name, False, False, False, False, False):
+        raise DatabaseFailure()
+    connection.execute("set local role tabi_queue_service")
+    identity = connection.execute("select current_user::text, session_user::text").fetchone()
+    if identity != ("tabi_queue_service", login_name):
+        raise DatabaseFailure()
+    return Session(connection)
+
+
 def local_postgres_store(settings: QueueConnection) -> PostgresJobStore:
     # Optional, hash-pinned development driver. Normal backend/container builds
     # do not require or load it. Import only after validating explicit local configuration.
@@ -96,21 +112,7 @@ def local_postgres_store(settings: QueueConnection) -> PostgresJobStore:
                 ),
                 prepare_threshold=None,
             ) as connection:
-                # Check the actual login before switching roles, never just the DSN spelling.
-                login = connection.execute(
-                    "select rolname, rolsuper, rolbypassrls, rolcreaterole, "
-                    "rolcreatedb, rolinherit from pg_catalog.pg_roles "
-                    "where rolname = session_user and current_user = session_user"
-                ).fetchone()
-                if login != (settings.login, False, False, False, False, False):
-                    raise DatabaseFailure()
-                connection.execute("set local role tabi_queue_service")
-                identity = connection.execute(
-                    "select current_user::text, session_user::text"
-                ).fetchone()
-                if identity != ("tabi_queue_service", settings.login):
-                    raise DatabaseFailure()
-                yield Session(connection)
+                yield checked_queue_role(connection, settings.login)
         except driver.Error as exc:
             state = getattr(exc, "sqlstate", None)
             raise DatabaseFailure(state if isinstance(state, str) else None) from None

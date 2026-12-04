@@ -61,3 +61,10 @@ Supabase Integration CIでは、ロック済みバックエンドに別管理の
 ## 実ソルバーと共有キューの開発用統合試験
 
 Shared Queue Solver Development CI は develop 向けPRを対象に、既存と同じ評価用 Gurobi 14.0.0、実 OSRM 26.9.0 の合成道路グラフ、使い捨て Supabase、実 API と子プロセスワーカーを一緒に検証する。実在施設・営業時間・現地交通の精度検証ではない。3件の必須候補を持つ小さな時間セル問題を解き、訪問順・営業時間・4区間の距離/時間/形状を結果としてDBに保存し、認証付きAPIから再取得する。さらに必須候補を営業時間外にして新版を投入し、旧版結果を拒否し、実行不能を空の計画として保存する。旅行削除とキューの消去も確認する。main の通常CI・本番ソルバー・クラウド設定は変更しない。
+
+
+## 公開用DB接続の準備（まだ起動設定には接続しない）
+
+Supabaseの最新の接続・SSL仕様に合わせ、hosted_queue.py に独立した接続境界を追加。Auth APIの標準プロジェクトURLと同一プロジェクトのdirect endpoint（5432）またはdashboardから取得したshared session pooler（5432、専用ロール.project-ref）を許容し、transaction pooler・管理者ロール・任意ホスト・DSNオプション・ローカル接続を拒否する。プロジェクトごとのroot certificateをファイルとして用意し、verify-fullでホストとCAを検証する。GSSへの代替とprepared statementsは無効。トランザクション内のstatement/lock/idle timeout、実ログイン権限確認とSET LOCAL ROLEを共通化し、一プロセス一同時接続・短いトランザクションに制限する。これは接続プールではなく、総インスタンス数の上限・プールサイズ・TLS強制・専用ロール運用を別途決める必要がある。
+
+単体試験はドライバー境界・エラー秘匿を検証し、既存実ローカルDBのrole検査も再実行する。実ホスト証明書・ネットワーク・poolerと実DBのTLS試験、依存ロックとコンテナへのドライバー追加、API/workerの公開起動は未実施。公開環境のoptimization APIは引き続き無効。参照: https://supabase.com/docs/guides/database/connecting-to-postgres 、https://supabase.com/docs/guides/platform/ssl-enforcement
