@@ -45,6 +45,7 @@ def main() -> None:
     users: list[str] = []
     with httpx.Client(base_url=url, timeout=20, follow_redirects=False, trust_env=False) as http:
         try:
+
             def signup() -> dict[str, str]:
                 email = f"test-{uuid4().hex}@example.test"
                 password = secrets.token_urlsafe(24) + "Aa1!"
@@ -108,9 +109,7 @@ def main() -> None:
                 check(api.delete(path + "?revision=2", headers=h1), 204, "owner can delete")
                 check(api.get(path, headers=h1), 404, "deleted trip is absent")
 
-            logout = http.post(
-                "/auth/v1/logout?scope=local", headers={"apikey": publishable, **h1}
-            )
+            logout = http.post("/auth/v1/logout?scope=local", headers={"apikey": publishable, **h1})
             check(logout, (200, 204), "logout")
             refreshed = http.post(
                 "/auth/v1/token?grant_type=refresh_token",
