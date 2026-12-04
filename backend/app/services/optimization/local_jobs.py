@@ -138,6 +138,8 @@ class LocalJobStore:
         ).fetchone()
         if row is None:
             raise JobNotFound("Job not found")
+        if not isinstance(row, sqlite3.Row):
+            raise RuntimeError("Unexpected job row type")
         return row
 
     def submit(self, owner: UUID, trip: UUID, draft: TripDraft, request: JobRequest) -> JobView:
