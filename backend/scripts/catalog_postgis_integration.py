@@ -63,6 +63,9 @@ def verify(db_url: str) -> None:
             conn.execute("set local statement_timeout = '30s'")
             ddl = Path("../supabase/schema-drafts/catalog.sql").read_text(encoding="utf-8")
             conn.execute(ddl)
+            # PostgreSQL 17 gives creators ADMIN, not automatically SET membership.
+            conn.execute("grant tabi_catalog_importer to postgres with set true")
+            conn.execute("grant tabi_catalog_reader to postgres with set true")
             conn.execute("set local role tabi_catalog_importer")
             raw = fixture("synthetic-v1")
             digest = import_snapshot(conn, raw, synthetic=True)
