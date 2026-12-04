@@ -45,7 +45,6 @@ def main() -> None:
     users: list[str] = []
     with httpx.Client(base_url=url, timeout=20, follow_redirects=False, trust_env=False) as http:
         try:
-
             def signup() -> dict[str, str]:
                 email = f"test-{uuid4().hex}@example.test"
                 password = secrets.token_urlsafe(24) + "Aa1!"
