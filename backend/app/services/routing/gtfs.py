@@ -11,7 +11,7 @@ REQUIRED_COLUMNS: dict[str, set[str]] = {
     "stops.txt": {"stop_id", "stop_name", "stop_lat", "stop_lon"},
     "routes.txt": {"route_id", "route_type"},
     "trips.txt": {"route_id", "service_id", "trip_id"},
-    "stop_times.txt": {"trip_id", "stop_id", "stop_sequence"},
+    "stop_times.txt": {"trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time"},
 }
 CALENDAR_COLUMNS = {
     "calendar.txt": {
