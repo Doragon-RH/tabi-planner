@@ -25,12 +25,6 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
-      - name: Bootstrap lockfile for newly pinned packages
-        run: |
-          npm install --package-lock-only --no-audit --no-fund
-          echo LOCKFILE_NPM_BEGIN
-          base64 -w 120 package-lock.json | sed 's/^/LOCK_NPM:/'
-          echo LOCKFILE_NPM_END
       - name: Install locked dependencies
         run: npm ci
       - run: npm run lint
