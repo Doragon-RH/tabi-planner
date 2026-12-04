@@ -1,0 +1,51 @@
+name: OSRM Integration CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+    paths: ["infrastructure/osrm/**", "backend/app/services/routing/**", "backend/scripts/osrm_smoke.py", ".github/workflows/osrm-ci.yml"]
+  push:
+    branches: [main, develop]
+    paths: ["infrastructure/osrm/**", "backend/app/services/routing/**", "backend/scripts/osrm_smoke.py", ".github/workflows/osrm-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.13.12
+          uv sync --locked
+      - name: Build synthetic graph and start OSRM
+        run: |
+          mkdir -p "$RUNNER_TEMP/osrm-fixture"
+          cp infrastructure/osrm/fixtures/synthetic-roads.osm "$RUNNER_TEMP/osrm-fixture/"
+          sh infrastructure/osrm/build-graph.sh "$RUNNER_TEMP/osrm-fixture" synthetic-roads.osm
+          docker run --rm -d --name tabi-osrm-ci -p 127.0.0.1:15000:5000 \
+            --mount "type=bind,source=$RUNNER_TEMP/osrm-fixture,target=/data,readonly" \
+            ghcr.io/project-osrm/osrm-backend:v26.9.0 osrm-routed --algorithm mld /data/synthetic-roads.osrm
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 'http://127.0.0.1:15000/nearest/v1/driving/135,35'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify real Route and Table responses
+        working-directory: backend
+        run: uv run --locked python -m scripts.osrm_smoke
+      - name: Cleanup
+        if: always()
+        run: |
+          docker logs tabi-osrm-ci || true
+          docker rm -f tabi-osrm-ci || true
