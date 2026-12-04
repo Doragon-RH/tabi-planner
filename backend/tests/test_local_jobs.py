@@ -153,6 +153,8 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
     with TestClient(app) as api:
         path = f"/api/v1/trips/{trip}/optimization-jobs"
         payload = request.model_dump(mode="json")
+        assert api.get(path, headers=token).json() is None
+        assert api.get(path, headers=stranger).status_code == 404
         assert api.post(path, json=payload).status_code == 401
         assert api.post(path, headers=stranger, json=payload).status_code == 404
         assert api.post(path, headers=token, json={**payload, "revision": 2}).status_code == 409
@@ -163,6 +165,7 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
         assert created.status_code == 202
         job = created.json()
         assert job["state"] == "queued"
+        assert api.get(path, headers=token).json() == job
         assert api.post(path, headers=token, json=payload).json() == job
         detail = path + "/" + job["id"]
         assert api.get(detail, headers=stranger).status_code == 404
@@ -173,6 +176,7 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
         assert api.get(detail, headers=token).json()["result"]["status"] == "infeasible"
         revision = 2
         assert api.get(detail, headers=token).status_code == 409
+        assert api.get(path, headers=token).json() is None
 
 
 def test_worker_process_failure_is_persisted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

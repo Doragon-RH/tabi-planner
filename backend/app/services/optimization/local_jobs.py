@@ -182,6 +182,14 @@ class LocalJobStore:
             )
             return self._view(self._owned(db, owner, trip, job))
 
+    def for_revision(self, owner: UUID, trip: UUID, revision: int) -> JobView | None:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM jobs WHERE owner=? AND trip=? AND revision=?",
+                (str(owner), str(trip), revision),
+            ).fetchone()
+            return None if row is None else self._view(row)
+
     def get(self, owner: UUID, trip: UUID, job: UUID) -> JobView:
         with closing(self._connect()) as db:
             return self._view(self._owned(db, owner, trip, job))

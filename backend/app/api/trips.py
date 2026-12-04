@@ -153,6 +153,11 @@ def create_trips_router(
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
 
+        @router.get("/trips/{trip_id}/optimization-jobs", response_model=JobView | None)
+        def current_job(trip_id: UUID, session: Session) -> JobView | None:
+            trip = saved_trip(trip_id, session)
+            return queue.for_revision(session[0].id, trip_id, trip.revision)
+
         @router.get("/trips/{trip_id}/optimization-jobs/{job_id}", response_model=JobView)
         def get_job(trip_id: UUID, job_id: UUID, session: Session) -> JobView:
             trip = saved_trip(trip_id, session)
