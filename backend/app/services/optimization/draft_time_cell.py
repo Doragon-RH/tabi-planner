@@ -20,7 +20,12 @@ from app.services.optimization.route_verification import coordinate, verify_plan
 from app.services.optimization.time_cell import Activity, DayInput, Kind
 from app.services.optimization.time_cell_gurobi import solve_day
 from app.services.planning import validate_draft
-from app.services.routing.contracts import Coordinate, RoutingProvider, RoutingUnavailable, TravelCost
+from app.services.routing.contracts import (
+    Coordinate,
+    RoutingProvider,
+    RoutingUnavailable,
+    TravelCost,
+)
 
 
 @dataclass(frozen=True)
@@ -204,5 +209,7 @@ class DraftTimeCellSolver:
         if verification.status == "unverified":
             return SolveResult(status="failed", detail="Route verification unavailable")
         if verification.status == "violated":
-            return SolveResult(status="no_solution_found", detail="Route recheck rejected incumbent")
+            return SolveResult(
+                status="no_solution_found", detail="Route recheck rejected incumbent"
+            )
         return result
