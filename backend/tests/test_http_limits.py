@@ -70,9 +70,7 @@ def test_invalid_length_and_disconnect_never_reach_app() -> None:
 
 def test_valid_chunked_request_replayed_and_slot_released() -> None:
     async def verify() -> None:
-        async def downstream(
-            request_scope: Scope, receive: Receive, send: Send
-        ) -> None:
+        async def downstream(request_scope: Scope, receive: Receive, send: Send) -> None:
             assert await receive() == message(b"12345")
             assert await receive() == {"type": "http.disconnect"}
             await send({"type": "http.response.start", "status": 204, "headers": []})
