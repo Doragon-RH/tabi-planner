@@ -27,6 +27,13 @@ function requestFor(draft: TripDraft): MealSuggestionInput {
 export function MealSuggestions({ draft, onAdd }: { draft: TripDraft; onAdd: (place: SearchPlace) => void }) {
   const input = requestFor(draft);
   const key = JSON.stringify([input.region, input.anchors]);
+  return <MealSuggestionResults key={key} draft={draft} input={input} onAdd={onAdd}/>;
+}
+
+function MealSuggestionResults({ draft, input, onAdd }: {
+  draft: TripDraft; input: MealSuggestionInput; onAdd: (place: SearchPlace) => void;
+}) {
+  const key = JSON.stringify([input.region, input.anchors]);
   const [snapshot, setSnapshot] = useState<{ key: string; results: MealSuggestion[]; message: string } | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
