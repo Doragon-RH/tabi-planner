@@ -20,7 +20,7 @@ jobs:
         model: ["qwen2.5:0.5b-instruct", "qwen2.5:1.5b-instruct"]
     env:
       MODEL: ${{ matrix.model }}
-      OLLAMA_IMAGE: ollama/ollama:0.6.8
+      OLLAMA_IMAGE: ollama/ollama:0.6.8@sha256:50ab2378567a62b811a2967759dd91f254864c3495cbe50576bd8a85bc6edd56
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -34,7 +34,7 @@ jobs:
       - name: Start isolated CPU-only Ollama
         run: |
           docker pull "$OLLAMA_IMAGE"
-          docker run --rm -d --name tabi-ollama-ci --cpus=4 --memory=6g \
+          docker run --rm -d --name tabi-ollama-ci --cpus=2 --memory=4g \
             -p 127.0.0.1:11434:11434 \
             -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_MAX_LOADED_MODELS=1 \
             "$OLLAMA_IMAGE"
