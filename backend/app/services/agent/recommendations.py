@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from pydantic import Field, ValidationError
+from pydantic import Field
 
 from app.domain.planning import DomainModel
 from app.services.places.catalog import CatalogPlace
@@ -124,12 +124,14 @@ class OllamaRecommender:
             ],
         }
         data = self._request(self._url, body, self._timeout)
+        if data.get("done") is False:
+            raise RecommendationUnavailable("incomplete model response")
         try:
             message = data["message"]
             if not isinstance(message, dict) or not isinstance(message.get("content"), str):
                 raise ValueError("missing structured message")
             suggestions = ModelSuggestions.model_validate_json(message["content"])
-        except (KeyError, ValueError, ValidationError) as exc:
+        except (KeyError, ValueError) as exc:
             raise RecommendationUnavailable("model did not return valid suggestions") from exc
         result: list[Recommendation] = []
         seen: set[str] = set()
