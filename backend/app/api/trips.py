@@ -149,7 +149,7 @@ def create_trips_router(
             return read(trip_id, session)
 
         def entitlement(owner_id: UUID, trip_id: UUID) -> PlanEntitlement:
-            # A missing provider grants no paid access. No user metadata or request flags are trusted.
+            # No provider means free access. Never trust user metadata or request flags.
             try:
                 grants = grant_source(owner_id, trip_id) if grant_source is not None else ()
                 return resolve_entitlement(owner_id, trip_id, grants, now=datetime.now(UTC))
