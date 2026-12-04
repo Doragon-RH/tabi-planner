@@ -111,7 +111,8 @@ def test_input_and_plan_limit(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="one plan"):
         store.submit(owner, trip, draft, request.model_copy(update={"requested_plans": 2}))
     with pytest.raises(ValueError, match="candidate"):
-        store.submit(owner, trip, draft, request.model_copy(update={"windows": request.windows[:1]}))
+        missing = request.model_copy(update={"windows": request.windows[:1]})
+        store.submit(owner, trip, draft, missing)
     assert store.claim_next() is None
 
 
@@ -179,7 +180,9 @@ def test_authenticated_job_api(tmp_path: Path) -> None:
         assert api.get(path, headers=token).json() is None
 
 
-def test_worker_process_failure_is_persisted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_process_failure_is_persisted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OSRM_BASE_URL", "")
     store = LocalJobStore(tmp_path / "jobs.sqlite")
     draft, request = fixture()
