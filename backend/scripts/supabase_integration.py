@@ -1,10 +1,12 @@
 """Exercise real local Auth + PostgREST + FastAPI, never a hosted project."""
 
+import base64
 import json
 import os
 import secrets
 import sys
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -84,6 +86,21 @@ def main() -> None:
                     401,
                     "invalid access token",
                 )
+                # Change a signature character, not a padding bit. The payload
+                # still passes the local checks; real Auth must reject the token.
+                header, payload, signature = one["access"].split(".")
+                bad_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+                tampered = f"{header}.{payload}.{bad_signature}"
+                check(
+                    api.get("/api/v1/account/me", headers={"Authorization": "Bearer " + tampered}),
+                    401,
+                    "tampered signature rejected by real Auth",
+                )
+                claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                assert claims["iss"] == url + "/auth/v1"
+                # Real issued JWT, simulated API time at the expiry boundary.
+                with patch("app.services.auth.supabase.time", return_value=claims["exp"]):
+                    check(api.get("/api/v1/account/me", headers=h1), 401, "expiry boundary")
                 created = api.post("/api/v1/trips", headers=h1, json={"title": "Local fixture"})
                 check(created, 201, "create trip through FastAPI and PostgREST")
                 record = created.json()

@@ -1,8 +1,11 @@
 """Verify user access tokens against the configured Supabase Auth server."""
 
+import base64
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -36,10 +39,86 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# Inspect bounded JWT fields without attempting cryptographic verification.
+# Only the configured Auth server may accept the original signature.
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JWT field")
+        result[key] = value
+    return result
+
+
+def decode_segment(segment: str) -> bytes:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", segment):
+        raise ValueError("Invalid JWT encoding")
+    return base64.b64decode(segment + "=" * (-len(segment) % 4), altchars=b"-_", validate=True)
+
+
+def jwt_fields(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not token or len(token) > 16384:
+        raise ValueError("Invalid JWT length")
+    header, payload, signature = token.split(".")
+    decode_segment(signature)
+    h = json.loads(decode_segment(header).decode("utf-8"), object_pairs_hook=unique_object)
+    p = json.loads(decode_segment(payload).decode("utf-8"), object_pairs_hook=unique_object)
+    if not isinstance(h, dict) or not isinstance(p, dict):
+        raise ValueError("Invalid JWT fields")
+    if h.get("alg") not in ("HS256", "ES256", "RS256"):
+        raise ValueError("Unsupported JWT algorithm")
+    return h, p
+
+
+def validate_publishable_key(key: str, *, local: bool) -> None:
+    if re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{1,512}", key):
+        return
+    # Local CLI compatibility only; never accept a legacy service-role key.
+    if local:
+        try:
+            header, payload = jwt_fields(key)
+            if header["alg"] == "HS256" and payload.get("role") == "anon" and not payload.get("sub"):
+                return
+        except (ValueError, RecursionError):
+            pass
+    raise ValueError("A publishable key is required")
+
+
+def checked_claims(token: str, issuer: str) -> UUID:
+    """Reject unsuitable claims. This is not a signature verification function."""
+    try:
+        _, claims = jwt_fields(token)
+        audience = claims.get("aud")
+        expires = claims.get("exp")
+        not_before = claims.get("nbf")
+        now = time()
+        if (
+            claims.get("iss") != issuer
+            or audience not in ("authenticated", ["authenticated"])
+            or type(expires) is not int
+            or expires <= now
+            or (not_before is not None and (type(not_before) is not int or not_before > now))
+            or claims.get("role") != "authenticated"
+            or claims.get("is_anonymous") is not False
+        ):
+            raise ValueError("Invalid access token claims")
+        subject = claims.get("sub")
+        if not isinstance(subject, str):
+            raise ValueError("Invalid JWT subject")
+        return UUID(subject)
+    except (ValueError, RecursionError) as exc:
+        raise InvalidCredentials("invalid or expired access token") from exc
+
+
+# The injectable getter represents the complete trusted verification boundary.
+# Production always uses get_user below.
 UserGetter = Callable[[str, dict[str, str], float], dict[str, Any]]
 
 
 def get_user(url: str, headers: dict[str, str], timeout: float) -> dict[str, Any]:
+    token = headers["Authorization"].removeprefix("Bearer ")
+    issuer = url.removesuffix("/user")
+    subject = checked_claims(token, issuer)
     try:
         opener = build_opener(NoRedirect())
         with opener.open(Request(url, headers=headers), timeout=timeout) as response:
@@ -58,6 +137,16 @@ def get_user(url: str, headers: dict[str, str], timeout: float) -> dict[str, Any
         raise AuthUnavailable("invalid auth response") from exc
     if not isinstance(data, dict):
         raise AuthUnavailable("invalid auth response")
+    # Auth has accepted the original token. Recheck expiry after the network
+    # call and bind the verified response to the JWT subject.
+    if checked_claims(token, issuer) != subject:
+        raise InvalidCredentials("access token subject changed")
+    try:
+        identity = UUID(data["id"])
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise AuthUnavailable("invalid user identity from auth server") from exc
+    if identity != subject:
+        raise InvalidCredentials("auth identity does not match JWT subject")
     return data
 
 
@@ -82,8 +171,9 @@ class SupabaseAuth:
             or parsed.path not in {"", "/"}
         ):
             raise ValueError("invalid Supabase project URL")
-        if not publishable_key or publishable_key.startswith("sb_secret_") or timeout <= 0:
-            raise ValueError("a publishable key and positive timeout are required")
+        validate_publishable_key(publishable_key, local=local)
+        if timeout <= 0:
+            raise ValueError("positive timeout is required")
         self._url = url.rstrip("/") + "/auth/v1/user"
         self._key = publishable_key
         self._getter = getter
