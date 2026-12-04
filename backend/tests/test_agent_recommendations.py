@@ -33,9 +33,9 @@ def test_only_catalog_ids_are_returned_and_duplicates_removed() -> None:
                 "content": json.dumps(
                     {
                         "suggestions": [
-                            {"catalog_id": "invented", "reason": "unknown"},
-                            {"catalog_id": place.catalog_id, "reason": "美術館に興味があるため"},
-                            {"catalog_id": place.catalog_id, "reason": "duplicate"},
+                            {"catalog_id": "invented"},
+                            {"catalog_id": place.catalog_id},
+                            {"catalog_id": place.catalog_id},
                         ]
                     }
                 )
@@ -46,6 +46,8 @@ def test_only_catalog_ids_are_returned_and_duplicates_removed() -> None:
     result = agent.recommend("美術館に行きたい", [place])
     assert len(result) == 1
     assert result[0].place == place
+    assert "カテゴリ関連語" in result[0].reason
+    assert "博物館・美術館" in result[0].reason
 
 
 def test_empty_catalog_does_not_invoke_model() -> None:
@@ -64,3 +66,20 @@ def test_malformed_model_output_is_not_used() -> None:
     )
     with pytest.raises(RecommendationUnavailable):
         agent.recommend("旅行", [fixture_place()])
+
+
+def test_model_cannot_supply_factual_claims_as_a_recommendation_reason() -> None:
+    place = fixture_place()
+    agent = OllamaRecommender(
+        "http://localhost:11434",
+        "fixture",
+        request=lambda *_: {
+            "message": {
+                "content": json.dumps(
+                    {"suggestions": [{"catalog_id": place.catalog_id, "reason": "必ず営業中"}]}
+                )
+            }
+        },
+    )
+    with pytest.raises(RecommendationUnavailable):
+        agent.recommend("旅行", [place])

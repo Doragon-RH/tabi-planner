@@ -27,8 +27,8 @@ def test_recommendation_only_returns_catalog_matches() -> None:
                 "content": json.dumps(
                     {
                         "suggestions": [
-                            {"catalog_id": place.catalog_id, "reason": "候補"},
-                            {"catalog_id": "unknown", "reason": "invented"},
+                            {"catalog_id": place.catalog_id},
+                            {"catalog_id": "unknown"},
                         ]
                     }
                 )
@@ -45,6 +45,11 @@ def test_recommendation_only_returns_catalog_matches() -> None:
     assert response.json()["suggestions"][0]["catalog_id"] == place.catalog_id
     assert response.json()["suggestions"][0]["opening_hours"] is None
     assert response.json()["suggestions"][0]["source_url"] is None
+    assert "具体的な希望との一致は未確認" in response.json()["suggestions"][0]["reason"]
+    excluded = client.post(
+        "/recommend", json={"region": "テスト市", "excluded_ids": [place.catalog_id]}
+    )
+    assert excluded.json() == {"suggestions": []}
     assert client.post("/recommend", json={}).status_code == 422
     empty = client.post("/recommend", json={"region": "存在しない地域"})
     assert empty.json() == {"suggestions": []}

@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from math import asin, cos, radians, sin, sqrt
 from typing import Literal
@@ -46,6 +47,48 @@ class CatalogPlace(DomainModel):
 
 def normalize(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+# A bounded lexical shortlist, not a semantic classifier or a claim about the facility.
+INTEREST_TERMS: dict[Category, tuple[str, ...]] = {
+    "museum": ("美術館", "博物館", "ミュージアム", "museum", "art gallery"),
+    "park": ("自然", "公園", "庭園", "花", "nature", "park", "garden"),
+    "restaurant": ("食事", "飲食", "グルメ", "ごはん", "料理", "ランチ", "カフェ", "restaurant"),
+    "shopping": ("買い物", "ショッピング", "お土産", "shopping"),
+    "sightseeing": ("観光", "歴史", "神社", "寺", "名所", "sightseeing", "history"),
+    "other": (),
+}
+CATEGORY_NAMES: dict[Category, str] = {
+    "museum": "博物館・美術館",
+    "park": "自然・公園",
+    "restaurant": "飲食店",
+    "shopping": "買い物",
+    "sightseeing": "観光地",
+    "other": "その他",
+}
+
+
+def interest_matches(interests: str, place: CatalogPlace) -> tuple[bool, bool, bool]:
+    query = normalize(interests)
+    name, region = normalize(place.name), normalize(place.region)
+    return (
+        len(name) >= 2 and name in query,
+        len(region) >= 2 and region in query,
+        any(normalize(term) in query for term in INTEREST_TERMS[place.category]),
+    )
+
+
+def recommendation_reason(interests: str, place: CatalogPlace) -> str:
+    name, region, category = interest_matches(interests, place)
+    matched = [
+        label
+        for label, yes in (("施設名", name), ("地域名", region), ("カテゴリ関連語", category))
+        if yes
+    ]
+    evidence = "登録カテゴリ：" + CATEGORY_NAMES[place.category]
+    if matched:
+        return "入力文との語句一致（" + "・".join(matched) + "）を含むAI選択候補。" + evidence
+    return "AIが提示された候補から選択。" + evidence + "。具体的な希望との一致は未確認。"
 
 
 def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -139,3 +182,41 @@ class PlaceCatalog:
             if len(result) == limit:
                 break
         return result
+
+    def recommendation_candidates(
+        self,
+        interests: str,
+        *,
+        region: str = "",
+        category: Category | None = None,
+        excluded_ids: frozenset[str] = frozenset(),
+        limit: int = 50,
+    ) -> list[CatalogPlace]:
+        """Filter first, then shortlist across regions/categories at the same lexical rank."""
+        if not 1 <= limit <= 50 or len(interests) > 2000 or len(excluded_ids) > 100:
+            raise ValueError("Invalid recommendation scope")
+        region_query = normalize(region)
+        groups: dict[
+            tuple[bool, bool, bool], dict[tuple[str, Category], deque[CatalogPlace]]
+        ] = defaultdict(lambda: defaultdict(deque))
+        for place in sorted(self._records.values(), key=lambda p: p.catalog_id):
+            if (
+                place.is_lodging
+                or place.catalog_id in excluded_ids
+                or (category is not None and place.category != category)
+                or (region_query and region_query not in normalize(place.region))
+            ):
+                continue
+            rank = interest_matches(interests, place)
+            groups[rank][(normalize(place.region), place.category)].append(place)
+        selected: list[CatalogPlace] = []
+        for rank in sorted(groups, reverse=True):
+            queues = deque(groups[rank][key] for key in sorted(groups[rank]))
+            while queues and len(selected) < limit:
+                queue = queues.popleft()
+                selected.append(queue.popleft().model_copy(deep=True))
+                if queue:
+                    queues.append(queue)
+            if len(selected) == limit:
+                break
+        return selected

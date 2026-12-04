@@ -1,6 +1,7 @@
 import os
 from collections.abc import Callable
 from threading import BoundedSemaphore
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
@@ -17,6 +18,9 @@ class RecommendationInput(DomainModel):
     interests: str = Field(default="", max_length=2000)
     region: str = Field(default="", max_length=200)
     category: Category | None = None
+    excluded_ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=100
+    )
 
 
 class SuggestedPlace(DomainModel):
@@ -61,7 +65,12 @@ def create_recommendations_router(
         if not request.interests and not request.region and request.category is None:
             raise HTTPException(422, "Provide a preference, region, or category")
         engine = recommender()
-        places = catalog().search(region=request.region, category=request.category, limit=50)
+        places = catalog().recommendation_candidates(
+            request.interests,
+            region=request.region,
+            category=request.category,
+            excluded_ids=frozenset(request.excluded_ids),
+        )
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Local recommendation is busy")
         try:
