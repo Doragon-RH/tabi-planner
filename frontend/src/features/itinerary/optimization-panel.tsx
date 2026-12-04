@@ -188,7 +188,7 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
         {job.result?.status === "feasible" && (job.requested_plans ?? 1) > 1 &&
           <p className="text-sm">取得したプラン：{job.result.plans.length} / {job.requested_plans}案</p>}
         {activeJob(job) && <button type="button" className={button} disabled={busy} onClick={cancel}>計算を取り消す</button>}
-        {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} travelDays={draft.days} transport={draft.transport} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
+        {job.result && <ItineraryComparison result={job.result} candidates={draft.candidates} travelDays={draft.days} transport={draft.transport} startLocation={draft.start_location} endLocation={draft.end_location} calculated={{ tripId: job.trip_id, revision: job.revision }} current={current} onReplan={() => document.getElementById("trip-conditions")?.scrollIntoView({ behavior: "smooth" })}/>}
         {!activeJob(job) && <p className="text-xs text-slate-600">再計画する場合は条件を見直し、旅行を再保存してください。同じ保存版の計算は重複実行しません。</p>}
       </div>}
     </section>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { priorityLabels, type Candidate, type TravelDay, type Transport } from "../planning/types";
+import { JourneyMap } from "./journey-map";
+import { priorityLabels, type Candidate, type Location, type TravelDay, type Transport } from "../planning/types";
 import { isCurrentResult, presentPlan, resultMessages, travelMinutes, type SolveResult, type TravelLeg, type TripVersion } from "./presentation";
 
 const transitModeLabels: Record<string, string> = {
@@ -32,11 +33,13 @@ function TravelLegLine({ leg, transport }: { leg: TravelLeg; transport?: Transpo
   </div>;
 }
 
-export function ItineraryComparison({ result, candidates, travelDays, transport, calculated, current, onReplan }: {
+export function ItineraryComparison({ result, candidates, travelDays, transport, startLocation, endLocation, calculated, current, onReplan }: {
   result: SolveResult;
   candidates: Candidate[];
   travelDays?: TravelDay[];
   transport?: Transport | null;
+  startLocation?: Location | null;
+  endLocation?: Location | null;
   calculated: TripVersion;
   current: TripVersion;
   onReplan?: () => void;
@@ -84,6 +87,8 @@ export function ItineraryComparison({ result, candidates, travelDays, transport,
           </button>
         ))}
       </div>
+      {plan.days.length > 0 && <JourneyMap key={calculated.tripId + ":" + calculated.revision + ":" + index}
+        plan={plan} candidates={candidates} startLocation={startLocation} endLocation={endLocation} />}
       {plan.days.length === 0 && <p className="text-sm text-slate-600">この案に採用された訪問候補はありません。</p>}
       {plan.days.map((day) => (
         <div key={day.day}>

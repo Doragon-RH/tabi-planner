@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { journeyMapData } from "../src/features/itinerary/journey-map-data.ts";
 import { presentPlan, travelMinutes } from "../src/features/itinerary/presentation.ts";
 
 const day = "2027-04-01";
@@ -54,4 +55,27 @@ test("transit details preserve waiting, line names and unknown transfer counts",
     { ...details, segments: details.segments.slice(0, 1) },
     { ...details, segments: [{ ...details.segments[0], origin: "" }, details.segments[1]] },
   ]) assert.throws(() => presentPlan({ ...plan, travel_legs: [{ ...legs[0], transit_details: bad }, legs[1]] }, candidates, days));
+});
+
+test("map data uses provider shapes without joining missing legs, and selected day pins", () => {
+  const geometry = { paths: [{ mode: "CAR", coordinates: [[135, 35], [135.01, 35.02]] }] };
+  const withCoordinates = [{ ...candidates[0], location: { name: "Museum", latitude: 35.02, longitude: 135.01 } }];
+  const start = { name: "Start", latitude: 35, longitude: 135 };
+  const end = { name: "End", latitude: 35.05, longitude: 135.05 };
+  const result = presentPlan({ ...plan, travel_legs: [{ ...legs[0], geometry }, legs[1]] }, withCoordinates, days);
+  const data = journeyMapData(result, 0, withCoordinates, start, end);
+  assert.deepEqual(data.paths, geometry.paths);
+  assert.equal(data.available, 1);
+  assert.equal(data.missing, 1);
+  assert.deepEqual(data.pins.map(p => p.label), ["出発", "1", "到着"]);
+  assert.deepEqual(data.pins[2].coordinates, [135.05, 35.05]);
+  assert.deepEqual(journeyMapData(result, 1, withCoordinates, start, end).paths, []);
+  for (const bad of [
+    { paths: [] },
+    { paths: [{ mode: "CAR", coordinates: [[135, 35]] }] },
+    { paths: [{ mode: "CAR", coordinates: [[135, 35], [181, 35]] }] },
+    { paths: [{ mode: "CAR", coordinates: [[135, 35], [135, 91]] }] },
+    { paths: [{ mode: "CAR", coordinates: [[135, 35], [true, 35]] }] },
+    { paths: [{ mode: "CAR", coordinates: Array.from({ length: 1201 }, () => [135, 35]) }] },
+  ]) assert.throws(() => presentPlan({ ...plan, travel_legs: [{ ...legs[0], geometry: bad }, legs[1]] }, candidates, days));
 });

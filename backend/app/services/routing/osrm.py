@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from app.services.routing.contracts import Coordinate, RoutingUnavailable, TravelCost
+from app.services.routing.geometry import osrm_geometry
 
 JsonGetter = Callable[[str, float], dict[str, Any]]
 
@@ -88,8 +89,23 @@ class OsrmProvider:
     def route(
         self, origin: Coordinate, destination: Coordinate, departure: datetime
     ) -> TravelCost | None:
+        return self._route(origin, destination, include_geometry=False)
+
+    def route_with_geometry(
+        self, origin: Coordinate, destination: Coordinate, departure: datetime
+    ) -> TravelCost | None:
+        return self._route(origin, destination, include_geometry=True)
+
+    def _route(
+        self, origin: Coordinate, destination: Coordinate, *, include_geometry: bool
+    ) -> TravelCost | None:
         points = coordinate_string([origin, destination])
-        url = f"{self._base_url}/route/v1/driving/{points}?overview=false&steps=false"
+        options = (
+            "overview=simplified&geometries=geojson&steps=false"
+            if include_geometry
+            else "overview=false&steps=false"
+        )
+        url = f"{self._base_url}/route/v1/driving/{points}?{options}"
         data = self._getter(url, self._timeout)
         if data.get("code") == "NoRoute":
             return None
@@ -99,7 +115,12 @@ class OsrmProvider:
         route = routes[0]
         if not isinstance(route, dict):
             raise RoutingUnavailable("OSRM returned malformed route")
-        return parse_cost(route.get("duration"), route.get("distance"))
+        cost = parse_cost(route.get("duration"), route.get("distance"))
+        return TravelCost(
+            cost.duration_seconds,
+            cost.distance_meters,
+            geometry=osrm_geometry(route.get("geometry")) if include_geometry else None,
+        )
 
     def matrix(self, points: Sequence[Coordinate]) -> tuple[tuple[TravelCost | None, ...], ...]:
         size = len(points)

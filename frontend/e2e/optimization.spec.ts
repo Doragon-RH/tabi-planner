@@ -40,6 +40,7 @@ const completed = {
       depart_at: date + "T" + leg.depart + "+09:00",
       arrive_at: date + "T" + leg.arrive + "+09:00",
       duration_seconds: 300, distance_meters: i === 3 ? null : 2500,
+      geometry: i === 0 ? { paths: [{ mode: "CAR", coordinates: [[135, 35], [135.001, 35.002]] }] } : null,
     })),
   }], detail: null },
 };
@@ -97,6 +98,10 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     completed.result.plans[0].visits[2],
   ], excluded: [], travel_legs: null };
   const transitPlan = { ...completed.result.plans[0], travel_legs: completed.result.plans[0].travel_legs.map((leg, i) => ({ ...leg,
+    geometry: i === 0 ? { paths: [
+      { mode: "BUS", coordinates: [[135, 35], [135.001, 35.002]] },
+      { mode: "RAIL", coordinates: [[135.001, 35.002], [135.003, 35.004]] },
+    ] } : null,
     transit_details: i === 0 ? { transfers: 1, segments: [
       { mode: "BUS", origin: "検証停留所A", destination: "検証停留所B", depart_at: date + "T09:01:00+09:00", arrive_at: date + "T09:02:00+09:00", route_name: "検証バス路線", headsign: "検証駅", stay_on_board: false },
       { mode: "RAIL", origin: "検証停留所B", destination: "検証駅", depart_at: date + "T09:03:00+09:00", arrive_at: leg.arrive_at, route_name: "検証鉄道路線", headsign: null, stay_on_board: false },
@@ -139,6 +144,10 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     if (path === "/api/v1/trips/" + tripId) return route.fulfill({ headers: cors, json: saved });
     return route.fulfill({ headers: cors, json: [{ id: tripId, owner_id: owner, revision: 1, title: draft.title }] });
   });
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
+    json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#e2e8f0" } }] },
+    headers: cors,
+  }));
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/");
   await page.getByLabel("メールアドレス").fill(user.email);
@@ -201,6 +210,16 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     await expect(section.getByText("具体的な除外理由は未確定")).toBeVisible();
     await expect(section.getByText("移動合計 約20分", { exact: true })).toBeVisible();
     await expect(section.getByText(/移動距離不明/)).toBeVisible();
+    if (scenario === "single" || transit) {
+      const map = section.getByRole("region", { name: "旅程の経路地図" });
+      await expect(map.getByText("経路形状あり 1区間 ／ 未取得 3区間", { exact: true })).toBeVisible();
+      await expect(map.getByLabel("計算済み経路の地図")).toHaveCount(0);
+      await map.getByRole("button", { name: "旅程の地図を表示" }).click();
+      await expect(map.getByText("旅程の地図を読み込みました。", { exact: true })).toBeVisible({ timeout: 20000 });
+      await expect(map.getByLabel("計算済み経路の地図").locator(".maplibregl-canvas")).toBeVisible();
+      await map.getByRole("button", { name: "旅程の地図を閉じる" }).click();
+      await expect(map.getByLabel("計算済み経路の地図")).toHaveCount(0);
+    }
     if (transit) {
       await expect(section.getByText(/公共交通・徒歩の時刻表による見積もり/)).toBeVisible();
       await expect(section.getByText("乗換 1回", { exact: true })).toBeVisible();

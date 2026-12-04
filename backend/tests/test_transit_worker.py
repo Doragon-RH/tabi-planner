@@ -53,6 +53,7 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(
     draft, windows = fixture()
     draft.transport = "public_transport"
     calls: list[datetime] = []
+    shape_requests: list[bool] = []
 
     def query(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         assert url == "http://localhost:8080/otp/gtfs/v1"
@@ -60,6 +61,7 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(
         assert departure.date() == DAY
         assert departure.utcoffset() == timedelta(hours=9)
         calls.append(departure)
+        shape_requests.append("legGeometry" in payload["query"])
         return {
             "data": {
                 "planConnection": {
@@ -73,6 +75,10 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(
                                     {
                                         "distance": 1200,
                                         "mode": "BUS",
+                                        "legGeometry": {
+                                            "length": 3,
+                                            "points": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+                                        },
                                         "from": {"name": "Fixture stop A"},
                                         "to": {"name": "Fixture stop B"},
                                         "start": {
@@ -130,6 +136,9 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(
     assert sum(leg.duration_seconds for leg in plan.travel_legs) == 2400
     assert all(leg.distance_meters == 1200 for leg in plan.travel_legs)
     assert calls[-4:] == [leg.depart_at for leg in plan.travel_legs]
+    assert shape_requests[-4:] == [True] * 4
+    assert not any(shape_requests[:-4])
+    assert all(leg.geometry is not None for leg in plan.travel_legs)
     assert all(leg.transit_details is not None for leg in plan.travel_legs)
     details = plan.travel_legs[0].transit_details
     assert details is not None
@@ -150,10 +159,21 @@ def test_public_transport_job_solves_with_otp_and_persists_verified_legs(
     with pytest.raises(ValueError, match="Transit segment"):
         store.finish(claim, forged)
 
+    # Drop geometry before sacrificing the existing transit directions.
+    without_geometry = result.model_copy(deep=True)
+    assert without_geometry.plans[0].travel_legs is not None
+    for leg in without_geometry.plans[0].travel_legs:
+        leg.geometry = None
+    monkeypatch.setattr(
+        "app.services.optimization.local_worker.MAX_RESULT_BYTES",
+        len(without_geometry.model_dump_json().encode("utf-8")),
+    )
+    assert SolveResult.model_validate_json(encode_result(result)) == without_geometry
     # When optional details exceed IPC budget, retain the checked aggregate result.
     reduced = result.model_copy(deep=True)
     assert reduced.plans[0].travel_legs is not None
     for leg in reduced.plans[0].travel_legs:
+        leg.geometry = None
         leg.transit_details = None
     monkeypatch.setattr(
         "app.services.optimization.local_worker.MAX_RESULT_BYTES",

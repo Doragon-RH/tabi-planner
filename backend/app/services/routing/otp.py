@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from math import isfinite
 from typing import Any
@@ -17,6 +18,7 @@ from app.services.routing.contracts import (
     TransitSegment,
     TravelCost,
 )
+from app.services.routing.geometry import otp_geometry
 
 GraphqlRequest = Callable[[str, dict[str, Any], float], dict[str, Any]]
 
@@ -39,6 +41,7 @@ query Journey($origin: PlanLabeledLocationInput!, $destination: PlanLabeledLocat
   }
 }
 """
+GEOMETRY_QUERY = QUERY.replace("distance mode", "legGeometry { length points } distance mode")
 NO_CONNECTION = {"NO_TRANSIT_CONNECTION", "NO_DIRECT_MODE_CONNECTION"}
 
 
@@ -202,12 +205,27 @@ class OtpProvider:
     def route(
         self, origin: Coordinate, destination: Coordinate, departure: datetime
     ) -> TravelCost | None:
+        return self._route(origin, destination, departure, include_geometry=False)
+
+    def route_with_geometry(
+        self, origin: Coordinate, destination: Coordinate, departure: datetime
+    ) -> TravelCost | None:
+        return self._route(origin, destination, departure, include_geometry=True)
+
+    def _route(
+        self,
+        origin: Coordinate,
+        destination: Coordinate,
+        departure: datetime,
+        *,
+        include_geometry: bool,
+    ) -> TravelCost | None:
         if departure.utcoffset() is None:
             raise ValueError("departure must be timezone-aware")
         if origin == destination:
             return TravelCost(0, 0)
         payload = {
-            "query": QUERY,
+            "query": GEOMETRY_QUERY if include_geometry else QUERY,
             "variables": {
                 "origin": point(origin),
                 "destination": point(destination),
@@ -225,8 +243,11 @@ class OtpProvider:
                 raise ValueError("invalid plan response")
             codes = {error["code"] for error in errors}
             if edges:
-                costs = [journey_cost(edge["node"], departure) for edge in edges]
-                return min(costs, key=lambda cost: cost.duration_seconds)
+                costs = [(journey_cost(edge["node"], departure), edge["node"]) for edge in edges]
+                cost, node = min(costs, key=lambda item: item[0].duration_seconds)
+                if include_geometry:
+                    return replace(cost, geometry=otp_geometry(node.get("legs")))
+                return cost
             # Only explicit absence of both connection modes is a known no-route result.
             if codes == NO_CONNECTION:
                 return None
