@@ -9,6 +9,7 @@ from time import monotonic
 from app.services.optimization.contracts import SolveStatus
 from app.services.optimization.time_cell import (
     FOOD,
+    MAX_NETWORK_ARCS,
     SOURCE,
     Arc,
     DayInput,
@@ -145,6 +146,7 @@ def solve_day_choices(
     if not required_sites <= sites:
         raise ValueError("mandatory site has no activity")
     deadline = monotonic() + time_limit
+    remaining_arcs = MAX_NETWORK_ARCS
     paths: list[tuple[int, DayInput, Network]] = []
     groups: list[list[int]] = []
     for i, variants in enumerate(choices):
@@ -157,15 +159,20 @@ def solve_day_choices(
             if endpoint in seen_endpoints:
                 raise ValueError("duplicate daily endpoint choice")
             seen_endpoints.add(endpoint)
+            if remaining_arcs <= 0:
+                return TripResult(
+                    "no_solution_found", detail="Combined network arc budget exceeded"
+                )
             try:
-                network = build_network(day)
+                network = build_network(day, deadline=deadline, arc_limit=remaining_arcs)
             except RoutingUnavailable:
                 return TripResult("failed", detail="Scheduled route data unavailable")
             except TimeoutError:
-                return TripResult("no_solution_found", detail="Scheduled network budget exceeded")
+                return TripResult("no_solution_found", detail="Network preparation budget exceeded")
             if network.arcs:
                 group.append(len(paths))
                 paths.append((i, day, network))
+                remaining_arcs -= len(network.arcs)
         if not group:
             return TripResult("infeasible", detail="A day has no source-to-sink path")
         groups.append(group)
@@ -177,6 +184,7 @@ def solve_day_choices(
     try:
         with gp.Model("TimeIndexedTouristTrip") as model:
             model.Params.OutputFlag = 0
+            model.Params.Threads = 2
             model.Params.MIPGap = mip_gap
             keys = [
                 (p, j) for p, (_, _, network) in enumerate(paths) for j in range(len(network.arcs))

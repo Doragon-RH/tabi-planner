@@ -6,6 +6,8 @@ on:
     paths:
       - "backend/app/services/optimization/**"
       - "backend/tests/test_time_cell.py"
+      - "backend/tests/test_optimization_budget.py"
+      - "backend/scripts/optimization_benchmark.py"
       - "backend/tests/test_draft_time_cell.py"
       - "backend/tests/test_multi_day_time_cell.py"
       - "backend/tests/test_lodging_choice.py"
@@ -45,3 +47,5 @@ jobs:
           tests/test_draft_time_cell.py tests/test_multi_day_time_cell.py
           tests/test_lodging_choice.py tests/test_plan_alternatives.py
           tests/test_scheduled_time_cell.py tests/test_transit_worker.py
+      - name: Measure bounded synthetic static and scheduled graph sizes
+        run: uv run --no-sync python -m scripts.optimization_benchmark

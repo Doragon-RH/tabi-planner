@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from math import ceil, isfinite
+from time import monotonic
 from typing import Literal
 
 from app.services.routing.contracts import RoutingUnavailable
@@ -14,7 +15,7 @@ Node = tuple[str, int]
 FOOD = {"lunch", "dinner", "cafe"}
 SOURCE: Node = ("START", 0)
 TimedTravel = Callable[[str, str, int], float | None]
-MAX_TIMED_ARCS = 100_000
+MAX_NETWORK_ARCS = 100_000
 
 
 @dataclass(frozen=True)
@@ -61,8 +62,20 @@ class Network:
     durations: dict[str, int]
 
 
-def build_network(day: DayInput) -> Network:
+def build_network(
+    day: DayInput, *, deadline: float | None = None, arc_limit: int = MAX_NETWORK_ARCS
+) -> Network:
     """Use earliest starts for static travel; preserve later starts for scheduled travel."""
+    if not 1 <= arc_limit <= MAX_NETWORK_ARCS:
+        raise ValueError("Invalid network arc limit")
+    if deadline is not None and not isfinite(deadline):
+        raise ValueError("Invalid network deadline")
+
+    def check_deadline() -> None:
+        if deadline is not None and monotonic() >= deadline:
+            raise TimeoutError("Network preparation deadline exceeded")
+
+    check_deadline()
     if not (0 <= day.start < day.end <= 1440 and day.slot > 0):
         raise ValueError("invalid day window")
     if (day.end - day.start) % day.slot:
@@ -85,6 +98,7 @@ def build_network(day: DayInput) -> Network:
         raise ValueError("Cannot mix static and scheduled travel evidence")
     if not timed:
         for i in sites:
+            check_deadline()
             for j in sites:
                 if i == j:
                     continue
@@ -110,6 +124,7 @@ def build_network(day: DayInput) -> Network:
     durations: dict[str, int] = {}
     starts: dict[str, list[int]] = {}
     for a in day.activities:
+        check_deadline()
         if (
             not a.id
             or not a.site
@@ -131,15 +146,16 @@ def build_network(day: DayInput) -> Network:
     reached: set[Node] = {SOURCE}
 
     def append(arc: Arc) -> None:
-        if timed and len(arcs) >= MAX_TIMED_ARCS:
-            raise TimeoutError("Scheduled network arc limit exceeded")
+        check_deadline()
+        if len(arcs) >= arc_limit:
+            raise TimeoutError("Network arc budget exceeded")
         arcs.append(arc)
-        if timed:
-            reached.add(arc.v)
+        reached.add(arc.v)
 
     def connect(u: Node, origin: str, end: int, b: Activity) -> None:
+        check_deadline()
         possible = starts[b.id]
-        if timed and (not possible or possible[-1] < end):
+        if not possible or possible[-1] < end:
             return
         q = travel(origin, b.site, end)
         if q is None:
@@ -166,16 +182,12 @@ def build_network(day: DayInput) -> Network:
 
     for b in day.activities:
         connect(SOURCE, day.origin, 0, b)
-    if timed:
-        # Activity durations are strictly positive. Processing cells in time order
-        # ensures every reachable node is expanded once, without querying dead states.
-        for t in range(horizon):
-            for a in day.activities:
-                if (a.id, t) in reached:
-                    expand(a, t)
-    else:
+    # All activity arcs advance time strictly (duration is positive). The same
+    # forward traversal works for static and scheduled networks, avoiding dead states.
+    for t in range(horizon):
+        check_deadline()
         for a in day.activities:
-            for t in starts[a.id]:
+            if (a.id, t) in reached:
                 expand(a, t)
 
     outgoing: dict[Node, list[Node]] = defaultdict(list)
@@ -187,6 +199,7 @@ def build_network(day: DayInput) -> Network:
     def reachable(start: Node, adjacency: dict[Node, list[Node]]) -> set[Node]:
         seen, todo = {start}, [start]
         while todo:
+            check_deadline()
             for nxt in adjacency[todo.pop()]:
                 if nxt not in seen:
                     seen.add(nxt)
@@ -195,4 +208,6 @@ def build_network(day: DayInput) -> Network:
 
     forward = reachable(SOURCE, outgoing)
     backward = reachable(sink, incoming)
-    return Network(tuple(a for a in arcs if a.u in forward and a.v in backward), sink, durations)
+    result = Network(tuple(a for a in arcs if a.u in forward and a.v in backward), sink, durations)
+    check_deadline()
+    return result
