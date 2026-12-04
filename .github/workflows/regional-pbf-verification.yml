@@ -21,7 +21,7 @@ jobs:
       (github.event.label.name == 'regional-pbf-verification' &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       LATEST_URL: https://download.geofabrik.de/asia/japan/kanto/kanto-latest.osm.pbf
     steps:
@@ -49,7 +49,8 @@ jobs:
       - name: Download one public regional PBF snapshot with size and time limits
         run: |
           status=$(curl --fail --silent --show-error --proto '=https' \
-            --connect-timeout 15 --max-time 300 --max-filesize 800000000 \
+            --connect-timeout 15 --max-time 600 --speed-time 90 --speed-limit 32768 \
+            --max-filesize 800000000 \
             --write-out '%{http_code}' --output "$RUNNER_TEMP/kanto.osm.pbf" "$SOURCE_URL")
           test "$status" = 200
           test -s "$RUNNER_TEMP/kanto.osm.pbf"
