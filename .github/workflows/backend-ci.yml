@@ -33,6 +33,13 @@ jobs:
           else
             uv sync
           fi
+      - name: Export initial lockfile for repository bootstrap
+        run: |
+          if ! git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
+            echo LOCKFILE_UV_BEGIN
+            base64 -w 120 uv.lock | sed 's/^/LOCK_UV:/'
+            echo LOCKFILE_UV_END
+          fi
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy app
@@ -42,4 +49,15 @@ jobs:
           docker build -t tabi-planner-backend:ci .
           docker run -d --name tabi-backend-ci -p 127.0.0.1:8080:8080 tabi-planner-backend:ci
           trap 'docker logs tabi-backend-ci || true; docker rm -f tabi-backend-ci || true' EXIT
-          curl --retry 15 --retry-connrefused --retry-delay 1 --fail --silent http://localhost:8080/health
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health; then
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' tabi-backend-ci)" != "true" ]; then
+              echo "Backend container stopped before becoming ready"
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "Backend container did not become ready"
+          exit 1
