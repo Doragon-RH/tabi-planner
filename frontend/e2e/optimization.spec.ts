@@ -40,9 +40,10 @@ const cors = {
 
 test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
 
-for (const scenario of ["single", "fixed", "undecided"]) {
+for (const scenario of ["single", "fixed", "undecided", "catalog"]) {
 const multi = scenario !== "single";
-const undecided = scenario === "undecided";
+const catalog = scenario === "catalog";
+const undecided = scenario === "undecided" || catalog;
 test(`saved ${scenario} trip can generate and recover a plan without showing stale results`, async ({ page }) => {
   const next = "2027-04-02";
   const saved = multi ? { ...trip, draft: { ...draft, date_end: next, days: [
@@ -68,6 +69,13 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     if (route.request().url().endsWith("/user")) return route.fulfill({ headers: cors, json: user });
     return route.fulfill({ status: 404, headers: cors, json: {} });
   });
+  const hotel = { catalog_id: "osm:node/123", name: "検索宿泊施設", latitude: 35.15, longitude: 135,
+    region: draft.region, source: "osm", dataset_version: "fixture", license: "test-only", is_lodging: true };
+  let searchFailed = false;
+  await page.route("**/api/v1/places/lodging?**", async (route) => {
+    if (searchFailed) return route.fulfill({ status: 503, headers: cors, json: {} });
+    return route.fulfill({ headers: cors, json: { places: [hotel] } });
+  });
   let submitted = false;
   let polls = 0;
   await page.route("**/api/v1/trips**", async (route) => {
@@ -83,7 +91,11 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
         expect(body.lodging_options).toHaveLength(undecided ? 1 : 0);
         if (undecided) {
           expect(body.lodging_options[0].day).toBe(date);
-          expect(body.lodging_options[0].location.name).toBe("宿泊エリアA");
+          expect(body.lodging_options[0].location.name).toBe(catalog ? hotel.name : "宿泊エリアA");
+          if (catalog) {
+            expect(body.lodging_options[0].location.catalog_id).toBe(hotel.catalog_id);
+            expect(body.lodging_options[0].source).toContain("osm:node/123");
+          }
         }
         expect(body.windows.map((w: { kind: string }) => w.kind)).toEqual(multi ? ["lunch", "lunch", "sightseeing", "dinner", "dinner", "sightseeing"] : roles);
         if (multi) expect(body.windows.filter((w: { day: string }) => w.day === next)).toHaveLength(2);
@@ -111,11 +123,26 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   const section = page.getByRole("region", { name: "旅程の計算" });
   if (undecided) {
     const options = section.getByRole("region", { name: "未予約の宿泊候補" });
+    if (catalog) {
+      const query = options.getByLabel("宿泊施設検索キーワード");
+      await query.fill("検索");
+      await query.press("Enter");
+      await options.getByRole("button", { name: "宿泊候補に追加" }).click();
+      await expect(options.getByRole("button", { name: "追加済み" })).toBeDisabled();
+      await expect(options.getByLabel("宿泊候補 1", { exact: true })).toHaveValue(hotel.name);
+      await expect(options.getByLabel("宿泊候補の確認元")).toHaveValue("osm:node/123 / osm / fixture / test-only");
+      searchFailed = true;
+      await query.fill("失敗");
+      await options.getByRole("button", { name: "宿泊施設検索", exact: true }).click();
+      await expect(options.getByText("宿泊施設データが未設定です。手動登録をご利用ください。")).toBeVisible();
+      await expect(options.getByLabel("宿泊候補 1", { exact: true })).toHaveValue(hotel.name);
+    } else {
     await options.getByLabel("宿泊候補 1", { exact: true }).fill("宿泊エリアA");
     await options.getByText("位置情報（経路計算の検証用・後から入力可能）", { exact: true }).click();
     await options.getByLabel("緯度", { exact: true }).fill("35.1");
     await options.getByLabel("経度", { exact: true }).fill("135");
     await options.getByLabel("宿泊候補の確認元").fill("fixture");
+    }
   }
   for (let i = 0; i < names.length; i++) {
     const group = section.getByRole("group", { name: names[i], exact: true });

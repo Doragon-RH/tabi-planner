@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeJob, buildEvidence, buildTripEvidence, buildLodgingEvidence, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
+import { activeJob, buildEvidence, buildTripEvidence, buildLodgingEvidence, checkedLodgingCatalog, addLodgingCatalogPlace, lodgingCandidateProblem, checkedJob, initialEvidence } from "../src/features/itinerary/job-input.ts";
 
 const candidates = [
   { id: "a", category: "restaurant", location: { name: "昼食" } },
@@ -60,4 +60,25 @@ test("undecided lodging requires explicit, unique, sourced options", () => {
   assert.throws(() => buildLodgingEvidence(days, { [days[0].date]: [row, row] }), /重複/);
   assert.throws(() => buildLodgingEvidence(days, { [days[0].date]: [{ ...row, source: "" }] }));
   assert.throws(() => buildLodgingEvidence(days, { [days[1].date]: [row] }));
+});
+
+test("catalog lodging candidates preserve provenance, replace only a blank row and prevent duplicates", () => {
+  const place = {
+    catalog_id: "osm:node/123", name: "Fixture hotel", latitude: 35, longitude: 135,
+    region: "fixture", source: "osm", dataset_version: "v1", license: "ODbL-1.0", is_lodging: true,
+  };
+  const [checked] = checkedLodgingCatalog({ places: [place] });
+  assert.throws(() => checkedLodgingCatalog({ places: [{ ...place, is_lodging: false }] }));
+  assert.throws(() => checkedLodgingCatalog({ places: [place, place] }));
+  assert.throws(() => checkedLodgingCatalog({ places: [{ ...place, latitude: 91 }] }));
+  const partial = { location: { name: "manual", latitude: null, longitude: null }, source: "" };
+  const rows = addLodgingCatalogPlace([partial, { location: null, source: "" }], 2, checked);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0], partial);
+  assert.equal(rows[1].location.catalog_id, place.catalog_id);
+  assert.match(rows[1].source, /osm:node\/123.*v1.*ODbL-1.0/);
+  assert.equal(lodgingCandidateProblem(rows, 2, checked), "追加済み");
+  assert.equal(addLodgingCatalogPlace(rows, 2, checked), rows);
+  assert.equal(lodgingCandidateProblem([partial], 40, checked), "候補数上限");
+  assert.equal(addLodgingCatalogPlace([{ location: null, source: "" }], 40, checked).length, 1);
 });
