@@ -1,0 +1,58 @@
+name: Regional OSM Verification
+
+# Explicit opt-in only. No routine CI or application dependency on public Overpass.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regional-osm-verification
+  cancel-in-progress: false
+
+jobs:
+  real-region:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'regional-osm-verification' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install locked backend
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.13.12
+          uv sync --locked
+      - name: Fetch one small reviewed OSM extract and import catalog
+        working-directory: backend
+        run: uv run --locked python -m scripts.regional_osm prepare --download --directory "$RUNNER_TEMP/regional-osm"
+      - name: Build local OSRM graph from the same extract
+        run: |
+          sh infrastructure/osrm/build-graph.sh "$RUNNER_TEMP/regional-osm" regional.osm
+          docker run --rm -d --name tabi-osrm-region -p 127.0.0.1:15000:5000 \
+            --mount "type=bind,source=$RUNNER_TEMP/regional-osm,target=/data,readonly" \
+            ghcr.io/project-osrm/osrm-backend:v26.9.0-debian osrm-routed --algorithm mld /data/regional.osrm
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 'http://127.0.0.1:15000/nearest/v1/driving/139.773,35.710'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify catalog search and local Route/Table
+        working-directory: backend
+        run: uv run --locked python -m scripts.regional_osm verify --directory "$RUNNER_TEMP/regional-osm"
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f tabi-osrm-region || true
+          rm -rf "$RUNNER_TEMP/regional-osm"

@@ -54,3 +54,24 @@ GET /api/v1/places/lodging?q=宿泊施設名&region=地域 で宿泊候補のみ
 - 実データでの抽出精度・地域網羅性の検証は未完了。
 
 地図の配信失敗時にも候補名・優先度・滞在時間・座標を保持するブラウザ試験を追加。地図のクレジットと未表示件数を確認する。CIの地図配信は合成スタイル/エラー応答を使用し、実際のタイル配信や実地域の精度は検証していない。
+
+
+## 上野周辺の施設・道路同時検証（明示実行のみ）
+
+Issue #3/#6 の最初の実地域検証として、既存の上野周辺 bbox を使用する。Regional OSM Verification は workflow_dispatch または同一リポジトリの develop 向けPRへの regional-osm-verification ラベル追加でのみ取得を試みる。通常の push/PR CI・アプリの通信経路には含めない。公開Overpassへの1回の小規模な開発用リクエスト（25秒・32MiBサーバー上限、12MB応答上限）で道路、制限関係、名前付きノードを取得する。失敗時に再試行・別サービスへの切替・架空データへの置換は行わない。商用配信には自己管理データ基盤を用いる。
+
+取得したXMLを同じスナップショットとして施設カタログとOSRM v26.9.0 車用グラフへ取り込む。原本、正規化結果、グラフはGitに追加せず、CIの一時ディレクトリから終了時に除去する。出典・ODbL・地域・スナップショット時刻・入出力SHA-256・件数・サイズ・営業時間の欠損を報告する。OSM XMLの取得時刻と記録の現地更新日を同一視しない。
+
+ローカルでも次のように実行可能（事前に利用条件を確認し、公開Overpassへの連続取得をしない）。ダウンロードに代えて、同じ地域を対象とするレビュー済みXMLを --input で指定できる。XMLの時刻・出典フィールドは実データであることの暗号学的保証ではない。
+
+    cd backend
+    uv run --locked python -m scripts.regional_osm prepare --download --directory ../data/osm/ueno-validation
+    cd ..
+    sh infrastructure/osrm/build-graph.sh data/osm/ueno-validation regional.osm
+    docker run --rm -p 127.0.0.1:15000:5000 --mount "type=bind,source=$(pwd)/data/osm/ueno-validation,target=/data,readonly" ghcr.io/project-osrm/osrm-backend:v26.9.0-debian osrm-routed --algorithm mld /data/regional.osrm
+    # 別端末のbackendディレクトリで:
+    uv run --locked python -m scripts.regional_osm verify --directory ../data/osm/ueno-validation
+
+検索の照合はカテゴリ/宿泊別の代表点を元データから選び、実際のAPIの完全名検索とID検索、名称・位置・版・出典を照合する。これはカタログ内の往復一致であり、独立した正解データに対する精度評価ではない。経路検証では事前に離れた最大4施設を決定し、道路スナップ100m以内の点でRoute/Tableを比較する。到達不能・データ不足・通信失敗は同一視せず、少なくとも1方向の正の経路と形状を必要とする。秒差2秒以内、距離差5mまたは1%以内を暫定の内部整合条件とする。これらは実際の車の到着時間、施設出入口、道路規制、データ完全性を保証しない。境界で道路が途切れるため、地域外に出る経路は評価対象にできない。実データ検証成功の主張は opt-in CI または手動実行の実測結果に限る。
+
+参照: https://dev.overpass-api.de/overpass-doc/en/preface/commons.html 、 https://www.openstreetmap.org/copyright
