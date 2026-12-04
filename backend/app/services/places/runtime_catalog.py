@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from importlib import import_module
 from threading import BoundedSemaphore
+from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
 from app.domain.planning import Category
@@ -28,7 +29,12 @@ class LocalCatalogConnection:
 
     @classmethod
     def parse(
-        cls, url: str, digest: str, *, allow_synthetic: bool = False
+        cls,
+        url: str,
+        digest: str,
+        *,
+        allow_synthetic: bool = False,
+        purpose: Literal["api", "import"] = "api",
     ) -> "LocalCatalogConnection":
         try:
             value = urlsplit(url)
@@ -43,7 +49,8 @@ class LocalCatalogConnection:
                 or value.path != "/postgres"
                 or value.query
                 or value.fragment
-                or not re.fullmatch(r"tabi_catalog_api_[a-z0-9_]{1,40}", username)
+                or purpose not in {"api", "import"}
+                or not re.fullmatch(rf"tabi_catalog_{purpose}_[a-z0-9_]{{1,40}}", username)
                 or not password
                 or any(char.isspace() or ord(char) < 32 for char in url)
                 or any(ord(char) < 32 for char in password)
@@ -55,8 +62,25 @@ class LocalCatalogConnection:
             raise ValueError("Invalid local catalog database configuration") from None
 
 
+def checked_catalog_role(connection: Any, username: str, *, importing: bool = False) -> None:
+    login = connection.execute(
+        "select rolname,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit "
+        "from pg_catalog.pg_roles "
+        "where rolname=session_user and current_user=session_user"
+    ).fetchone()
+    if login != (username, False, False, False, False, False):
+        raise CatalogUnavailable("Local catalog role is not restricted")
+    role = "tabi_catalog_importer" if importing else "tabi_catalog_reader"
+    connection.execute("set local role " + role)
+    identity = connection.execute("select current_user::text,session_user::text").fetchone()
+    if identity != (role, username):
+        raise CatalogUnavailable("Local catalog role verification failed")
+
+
 class LocalPostgisReader:
     def __init__(self, settings: LocalCatalogConnection) -> None:
+        if not re.fullmatch(r"tabi_catalog_api_[a-z0-9_]{1,40}", settings.username):
+            raise ValueError("A dedicated local reader login is required")
         self.settings = settings
         self._slot = BoundedSemaphore(2)
 
@@ -85,19 +109,7 @@ class LocalPostgisReader:
                     conn.execute("set local statement_timeout = '5s'")
                     conn.execute("set local lock_timeout = '2s'")
                     conn.execute("set local idle_in_transaction_session_timeout = '5s'")
-                    login = conn.execute(
-                        "select rolname,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolinherit "
-                        "from pg_catalog.pg_roles "
-                        "where rolname=session_user and current_user=session_user"
-                    ).fetchone()
-                    if login != (self.settings.username, False, False, False, False, False):
-                        raise CatalogUnavailable("Local catalog role is not restricted")
-                    conn.execute("set local role tabi_catalog_reader")
-                    identity = conn.execute(
-                        "select current_user::text,session_user::text"
-                    ).fetchone()
-                    if identity != ("tabi_catalog_reader", self.settings.username):
-                        raise CatalogUnavailable("Local catalog role verification failed")
+                    checked_catalog_role(conn, self.settings.username)
                     yield PostgisCatalog(
                         conn, self.settings.digest, allow_synthetic=self.settings.allow_synthetic
                     )
