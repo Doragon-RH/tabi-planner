@@ -10,3 +10,7 @@ Supabase CLIでローカル初期化し、migration newでマイグレーショ�
 更新・削除では現在revisionを条件に指定する。競合時は再取得して再編集する。
 ユーザーのJWTとpublishable keyをPostgRESTに渡し、RLSを維持する。
 注意: API利用者による直接更新でもrevisionは増えるが、revision条件を必須とする強制は別途RPC等で検討する。
+
+## 最適化ジョブ共有DB案
+
+optimization_queue.sql は実装前のレビュー用draft。Database CIの使い捨てローカルDBだけで試験する。check_optimization_queue.py は固定名のローカルDockerコンテナに接続し、並行セッション・権限・状態遷移・削除を検証する。本番DBへ適用しない。CLIでmigrationを生成し、RLS・権限とadvisorsを再確認してから正式なmigrationにする。詳細は docs/architecture/optimization-jobs.md。
