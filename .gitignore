@@ -1,0 +1,41 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+.dev.vars*
+!.dev.vars.example
+*.pem
+*.key
+# JS
+node_modules/
+.next/
+out/
+.open-next/
+.wrangler/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+# Local service state and bulk datasets
+supabase/.temp/
+supabase/.branches/
+supabase/.cache/
+data/
+*.pbf
+*.parquet
+*.geoparquet
+*.gtfs.zip
+*.osrm*
+*.gguf
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

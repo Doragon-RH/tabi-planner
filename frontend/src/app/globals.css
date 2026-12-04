@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  background: #f7f8f5;
+  color: #183b32;
+}
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+button:focus-visible {
+  outline: 3px solid #14664f;
+  outline-offset: 4px;
+}
