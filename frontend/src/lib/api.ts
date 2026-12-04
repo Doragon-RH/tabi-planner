@@ -51,3 +51,28 @@ export async function validateTrip(draft: TripDraft): Promise<DraftValidation> {
   ) throw new Error("APIの応答形式が正しくありません。");
   return result;
 }
+
+export type SearchPlace = {
+  catalog_id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  category: import("@/features/planning/types").Category;
+  region: string;
+  source: string;
+  dataset_version: string;
+  license: string;
+};
+
+export async function searchPlaces(query: string, region: string): Promise<SearchPlace[]> {
+  const params = new URLSearchParams({ q: query, region });
+  const response = await fetch(apiBaseUrl + "/api/v1/places/search?" + params, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status === 503) throw new Error("施設データはまだ準備されていません。手動登録をご利用ください。");
+  if (!response.ok) throw new Error("施設検索に失敗しました。");
+  const result: { places: SearchPlace[] } = await response.json();
+  if (!Array.isArray(result.places)) throw new Error("施設検索の応答が不正です。");
+  return result.places;
+}
