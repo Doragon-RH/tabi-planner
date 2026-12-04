@@ -104,7 +104,6 @@ def checked_request(draft: TripDraft, request: JobRequest) -> JobRequest:
     return request.model_copy(update={"windows": ordered, "lodging_options": lodging}, deep=True)
 
 
-
 def validate_job_result(draft: TripDraft, request: JobRequest, result: SolveResult) -> None:
     """Validate against persisted job input, never the worker's mutable copy."""
     if len(result.plans) > request.requested_plans:
