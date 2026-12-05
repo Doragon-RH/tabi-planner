@@ -1,7 +1,9 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from threading import Barrier
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
@@ -517,3 +519,36 @@ def test_queue_failure_is_not_reported_as_missing_or_invalid_input(
     for response in responses:
         assert response.status_code == 503
         assert response.json()["detail"] == "Optimization queue unavailable"
+
+
+def test_concurrent_retry_at_quota_boundary_consumes_only_one_job(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.sqlite"
+    first, second = LocalJobStore(path), LocalJobStore(path)
+    owner, trip = uuid4(), uuid4()
+    draft, request = fixture()
+    for _ in range(9):
+        first.submit(owner, uuid4(), draft, request)
+        claim = first.claim_next()
+        assert claim is not None
+        first.finish(claim, SolveResult(status="no_solution_found"))
+
+    gate = Barrier(2, timeout=5)
+
+    def submit(store: LocalJobStore) -> UUID:
+        gate.wait()
+        return store.submit(owner, trip, draft, request).id
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one = pool.submit(submit, first)
+        two = pool.submit(submit, second)
+        identity = one.result(timeout=10)
+        assert two.result(timeout=10) == identity
+
+    claim = first.claim_next()
+    assert claim is not None and claim.id == identity
+    assert second.claim_next() is None
+    first.finish(claim, SolveResult(status="no_solution_found"))
+    assert second.submit(owner, trip, draft, request).id == identity
+    with pytest.raises(JobConflict, match="queue limit"):
+        second.submit(owner, uuid4(), draft, request)
+    assert second.submit(uuid4(), uuid4(), draft, request).state == "queued"
