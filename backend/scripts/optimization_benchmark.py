@@ -97,9 +97,7 @@ def benchmark() -> list[Sample]:
 def benchmark_two_days(mode: Literal["static", "scheduled"]) -> Sample:
     first = fixture(20, mode)
     second_activities = tuple(
-        replace(a, id=f"day2-{a.id}", site=f"day2-{a.site}")
-        if a.kind in {"lunch", "dinner"}
-        else a
+        replace(a, id=f"day2-{a.id}", site=f"day2-{a.site}") if a.kind in {"lunch", "dinner"} else a
         for a in first.activities
     )
     second_sites = {a.site for a in second_activities} | {"depot"}
