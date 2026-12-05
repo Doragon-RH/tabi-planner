@@ -88,3 +88,12 @@ APIはジョブをキューに登録するだけで、既存の独立ワーカ�
 本番用コードでは従来のpreviewと別に NEXT_PUBLIC_PRODUCTION_OPTIMIZATION を追加し、local/preview/production の複数同時指定や不正値を拒否する。既定はすべて0。APP_ENV=production と HOSTED_QUEUE_API_ENABLED=1 に加え、HOSTED_PRODUCTION_RELEASE_REVIEWED=1 および HOSTED_SOLVER_LICENSE_REVIEWED=1 を運用者が明示しない限り、APIは起動時に有効化を拒否する。独立ワーカーも同じproductionレビューを要求し、API・workerの混在やlocal課金設定を拒否する。既存の認証、所有者照合、共有キュー、無料1案制限、TLS verify-full、データ保持期限を維持する。
 
 公開設定検査でproductionのUIとAPIフラグの一致・レビューを確認する。CIは実クラウドに接続せず、模擬認証ブラウザ操作・設定拒否・API専用イメージを検証する。この変更は本番公開やレビューそのものではない。実環境での専用DB権限、SSL強制、認証、経路/カタログ、負荷、ワーカー稼働、運用・商用ライセンス承認を確認するまでレビュー値を1に設定しない。AI推薦と有料権限は引き続き無効。接続仕様: https://supabase.com/docs/guides/database/connecting-to-postgres
+
+
+## Cloudflare向け静的フロントエンド
+
+現時点の画面は単一の静的ルートで、認証・旅行保存・計算はブラウザから別APIへ接続する。SSR、Server Actionsなどを利用していないため、Next.jsの既存のstatic exportを採用し、初期公開にOpenNextを追加しない。通常のnpm run build/startは従来通り。公開設定を事前にrelease_preflightで確認し、明示TABI_HOSTED_BUILD=previewまたはproductionと対応するNEXT_PUBLIC_*値を環境変数として設定してnpm run build:hostedを実行する。ローカル接続先・秘密キー・他環境の計算フラグ・開発推薦を拒否する。成果物はfrontend/out、Cloudflare Workers Static Assetsの環境別設定はwrangler.preview.jsoncとwrangler.production.jsonc。公開値のみをビルドに渡す。通常の開発UIは維持し、公開ビルドでは開発者向け疎通UIを非表示とする。
+
+CIでは両環境をローカル静的HTTPサーバーで実際にブラウザE2E検証する。Cloudflareのアカウント、Wranglerによる実アップロード、DNS、認証接続や本番の配信・キャッシュ挙動は未検証。Workersの設定名は仮名なので実環境で確認する。後からサーバー側の動的機能を導入する際はOpenNext等を再検討する。
+
+公式: https://nextjs.org/docs/app/guides/static-exports 、https://developers.cloudflare.com/workers/static-assets/

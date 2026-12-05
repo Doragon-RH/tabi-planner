@@ -14,7 +14,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:e2e": "playwright test",
     "predev": "node scripts/prepare-map-assets.mjs",
-    "prebuild": "node scripts/prepare-map-assets.mjs"
+    "prebuild": "node scripts/prepare-map-assets.mjs",
+    "build:hosted": "node scripts/build-hosted.mjs"
   },
   "dependencies": {
     "next": "16.4.6",
