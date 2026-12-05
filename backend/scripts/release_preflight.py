@@ -58,7 +58,12 @@ def public_origin(value: str) -> str:
         or "." not in host
         or not any(char.isalpha() for char in host)
         or host.endswith((".localhost", ".local"))
-        or not re.fullmatch(r"[a-z0-9.-]+", host)
+        or len(host) > 253
+        or host.rsplit(".", 1)[-1].isdigit()
+        or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        )
     ):
         raise ValueError("Hosted origins require a DNS hostname")
     return value
