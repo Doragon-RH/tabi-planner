@@ -6,6 +6,7 @@ on:
     paths:
       - "backend/app/**"
       - "backend/scripts/queue*"
+      - "backend/scripts/catalog_login_integration.py"
       - "backend/scripts/supabase_integration.py"
       - "backend/pyproject.toml"
       - "backend/uv.lock"

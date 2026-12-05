@@ -5,6 +5,8 @@ import json
 import os
 import secrets
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -22,7 +24,10 @@ from app.services.places.local_import import import_file
 from scripts.catalog_postgis_integration import fixture
 
 
-def verify(db_url: str) -> None:
+@contextmanager
+def disposable_catalog(
+    db_url: str, raw: bytes, record_count: int
+) -> Iterator[tuple[Path, str]]:
     url = urlsplit(db_url)
     if (
         os.environ.get("GITHUB_ACTIONS") != "true"
@@ -70,11 +75,9 @@ def verify(db_url: str) -> None:
                         )
                     )
             imported_digest: str | None = None
-            version = "synthetic-independent-" + uuid4().hex
             try:
                 with TemporaryDirectory(prefix="tabi-catalog-ci-") as temp:
                     path = Path(temp) / "fixture.json"
-                    raw = fixture(version)
                     path.write_bytes(raw)
                     digest = hashlib.sha256(raw).hexdigest()
                     with patch.dict(
@@ -83,43 +86,15 @@ def verify(db_url: str) -> None:
                             "APP_ENV": "local",
                             "K_SERVICE": "",
                             "PLACE_CATALOG_PATH": "",
-                            "LOCAL_OPTIMIZATION_DB": "",
-                            "LOCAL_OPTIMIZATION_POSTGRES_URL": "",
-                            "LOCAL_TEST_GRANTS_DB": "",
                             "LOCAL_PLACE_POSTGRES_IMPORT_URL": urls[0],
                             "LOCAL_PLACE_POSTGRES_URL": urls[1],
                             "LOCAL_PLACE_POSTGRES_SHA256": digest,
                             "LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "1",
                         },
                     ):
-                        assert import_file(path, digest, synthetic=True) == (digest, 5)
+                        assert import_file(path, digest, synthetic=True) == (digest, record_count)
                         imported_digest = digest
-                        try:
-                            import_file(path, digest, synthetic=True)
-                        except CatalogUnavailable:
-                            pass
-                        else:
-                            raise AssertionError("Duplicate immutable snapshot accepted")
-                        with TestClient(create_app(Settings("local", ()))) as client:
-                            route = "/api/v1/places/"
-                            response = client.get(route + "search", params={"q": "美術館"})
-                            assert response.status_code == 200
-                            assert len(response.json()["places"]) == 2
-                            found = client.get(
-                                route + "catalog", params={"catalog_id": "osm:node/1"}
-                            )
-                            assert found.status_code == 200
-                            assert found.json()["dataset_version"] == version
-                            result = client.post(
-                                route + "meal-suggestions", json={"region": "架空地域"}
-                            )
-                            assert result.status_code == 200
-                            suggestion = result.json()["suggestions"][0]["place"]
-                            assert suggestion["catalog_id"] == "osm:node/2"
-                        with patch.dict(os.environ, {"LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "0"}):
-                            with TestClient(create_app(Settings("local", ()))) as client:
-                                rejected = client.get(route + "search", params={"q": "美術館"})
-                                assert rejected.status_code == 503
+                        yield path, digest
             finally:
                 with admin.transaction():
                     admin.execute("set local statement_timeout = '30s'")
@@ -134,6 +109,48 @@ def verify(db_url: str) -> None:
                         admin.execute(sql.SQL("drop role {}").format(sql.Identifier(name)))
     except psycopg.Error:
         raise RuntimeError("Disposable catalog login setup or cleanup failed") from None
+
+
+def verify(db_url: str) -> None:
+    version = "synthetic-independent-" + uuid4().hex
+    with (
+        patch.dict(
+            os.environ,
+            {
+                "LOCAL_OPTIMIZATION_DB": "",
+                "LOCAL_OPTIMIZATION_POSTGRES_URL": "",
+                "LOCAL_TEST_GRANTS_DB": "",
+                "LOCAL_BILLING_POSTGRES_URL": "",
+            },
+        ),
+        disposable_catalog(db_url, fixture(version), 5) as (path, digest),
+    ):
+        try:
+            import_file(path, digest, synthetic=True)
+        except CatalogUnavailable:
+            pass
+        else:
+            raise AssertionError("Duplicate immutable snapshot accepted")
+        with TestClient(create_app(Settings("local", ()))) as client:
+            route = "/api/v1/places/"
+            response = client.get(route + "search", params={"q": "美術館"})
+            assert response.status_code == 200
+            assert len(response.json()["places"]) == 2
+            found = client.get(
+                route + "catalog", params={"catalog_id": "osm:node/1"}
+            )
+            assert found.status_code == 200
+            assert found.json()["dataset_version"] == version
+            result = client.post(
+                route + "meal-suggestions", json={"region": "架空地域"}
+            )
+            assert result.status_code == 200
+            suggestion = result.json()["suggestions"][0]["place"]
+            assert suggestion["catalog_id"] == "osm:node/2"
+        with patch.dict(os.environ, {"LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "0"}):
+            with TestClient(create_app(Settings("local", ()))) as client:
+                rejected = client.get(route + "search", params={"q": "美術館"})
+                assert rejected.status_code == 503
     print("Independent local catalog importer and reader logins with actual API checks passed")
 
 
