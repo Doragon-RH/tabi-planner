@@ -24,12 +24,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install locked backend and development-only DuckDB
+      - name: Install locked backend and development-only Overture client
         working-directory: backend
         run: |
           python -m pip install uv==0.13.12
           uv sync --locked
           uv pip install --no-deps --require-hashes --only-binary :all: -r scripts/overture-test-requirements.txt
+          uv pip install --no-deps --only-binary :all: overturemaps==2.1.1
       - name: Verify the fixed-release public regional extract
         working-directory: backend
         run: |

@@ -1,14 +1,12 @@
 """Explicit, bounded development check of a dated public Overture Places extract."""
 
 import argparse
-import gzip
 import hashlib
 import json
+import warnings
 from collections.abc import Iterable
-from io import BytesIO
 from pathlib import Path
 from typing import Any
-from urllib.request import urlopen
 
 from app.services.places.catalog import PlaceCatalog
 from app.services.places.import_catalog import convert, load_overture_policy
@@ -21,7 +19,6 @@ REGION = "上野周辺"
 WEST, SOUTH, EAST, NORTH = 139.77, 35.71, 139.78, 35.72
 MAX_ROWS = 5000
 MAX_BYTES = 10_000_000
-MAX_EXTENSION_BYTES = 128_000_000
 
 # Only the Meta dataset is selected for this initial evaluation, based on the
 # published attribution page. Missing source-level license is explicitly reviewed.
@@ -126,58 +123,64 @@ def verify(raw: bytes) -> dict[str, Any]:
     }
 
 
-def fetch_signed_extension(directory: Path, name: str) -> Path:
-    # HTTPS bootstrap via the standard library avoids httpfs depending on itself.
-    url = f"https://extensions.duckdb.org/v1.4.4/linux_amd64/{name}.duckdb_extension.gz"
-    with urlopen(url, timeout=60) as response:
-        if response.geturl() != url:
-            raise ValueError("Unexpected extension download redirect")
-        compressed = response.read(MAX_EXTENSION_BYTES + 1)
-    if len(compressed) > MAX_EXTENSION_BYTES:
-        raise ValueError("Extension download exceeds limit")
-    with gzip.GzipFile(fileobj=BytesIO(compressed)) as stream:
-        binary = stream.read(MAX_EXTENSION_BYTES + 1)
-    if len(binary) > MAX_EXTENSION_BYTES:
-        raise ValueError("Extension binary exceeds limit")
-    path = directory / f"{name}.duckdb_extension"
-    with path.open("xb") as stream:
-        stream.write(binary)
-    return path.resolve()
-
-
 def download(directory: Path) -> dict[str, Any]:
-    # Imported only in the explicitly invoked development tool; not a runtime dependency.
-    import duckdb
+    # The official development-only client uses anonymous public S3 access.
+    import pyarrow as pa
+    from overturemaps import record_batch_reader
+    from overturemaps.core import StacIndexWarning
+    from shapely import from_wkb
 
     directory.mkdir(parents=True, exist_ok=False)
-    with duckdb.connect(":memory:") as db:
-        db.execute("SET threads=2")
-        db.execute("SET memory_limit='768MB'")
-        # Loading locally still enforces DuckDB's default extension signature checks.
-        for extension in ("httpfs", "spatial"):
-            db.load_extension(str(fetch_signed_extension(directory, extension)))
-        db.execute("SET s3_region='us-west-2'")
-        cursor = db.execute(
-            f"""
-            SELECT id, CAST(names AS JSON), basic_category, CAST(taxonomy AS JSON),
-                   operating_status, CAST(sources AS JSON), ST_AsGeoJSON(geometry)
-            FROM read_parquet('{SOURCE}')
-            WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
-              AND ST_X(geometry) BETWEEN ? AND ? AND ST_Y(geometry) BETWEEN ? AND ?
-            LIMIT {MAX_ROWS + 1}
-            """,
-            [
-                WEST - 0.00002,
-                EAST + 0.00002,
-                SOUTH - 0.00002,
-                NORTH + 0.00002,
-                WEST,
-                EAST,
-                SOUTH,
-                NORTH,
-            ],
+    pa.set_cpu_count(2)
+    pa.set_io_thread_count(2)
+    with warnings.catch_warnings():
+        # Never fall back to scanning the whole global Places dataset.
+        warnings.simplefilter("error", StacIndexWarning)
+        reader = record_batch_reader(
+            "place",
+            bbox=(WEST - 0.00002, SOUTH - 0.00002, EAST + 0.00002, NORTH + 0.00002),
+            release=RELEASE,
+            connect_timeout=30,
+            request_timeout=60,
+            stac=True,
         )
-        document = feature_document(cursor.fetchall())
+        if reader is None:
+            raise ValueError("Official Overture client did not return a reader")
+        rows = []
+        try:
+            for batch in reader:
+                for row in batch.select(
+                    [
+                        "id",
+                        "names",
+                        "basic_category",
+                        "taxonomy",
+                        "operating_status",
+                        "sources",
+                        "geometry",
+                    ]
+                ).to_pylist():
+                    point = from_wkb(row["geometry"])
+                    if point is None or point.geom_type != "Point" or point.is_empty or point.has_z:
+                        raise ValueError("Expected exact point geometry")
+                    if not WEST <= point.x <= EAST or not SOUTH <= point.y <= NORTH:
+                        continue
+                    if len(rows) >= MAX_ROWS:
+                        raise ValueError("Overture extract exceeds row limit")
+                    rows.append(
+                        (
+                            row["id"],
+                            json.dumps(row["names"], default=str),
+                            row["basic_category"],
+                            json.dumps(row["taxonomy"], default=str),
+                            row["operating_status"],
+                            json.dumps(row["sources"], default=str),
+                            json.dumps({"type": "Point", "coordinates": [point.x, point.y]}),
+                        )
+                    )
+        finally:
+            reader.close()
+        document = feature_document(rows)
     raw = json.dumps(document, ensure_ascii=False, allow_nan=False).encode()
     report = verify(raw)
     with (directory / "extract.geojson").open("xb") as stream:
