@@ -29,8 +29,17 @@ def narrowed_candidates(interests: str, candidates: list[CatalogPlace]) -> list[
     # Quotations, comparisons, conditionals and alternative requests are not
     # sufficiently understood by these small rules.
     ambiguous = (
-        "「", "」", "『", "』", '"', "もし", "場合", "よりも",
-        "わけではない", "とは限らない", "ないことはない",
+        "「",
+        "」",
+        "『",
+        "』",
+        '"',
+        "もし",
+        "場合",
+        "よりも",
+        "わけではない",
+        "とは限らない",
+        "ないことはない",
     )
     if any(mark in interests for mark in ambiguous):
         return candidates
