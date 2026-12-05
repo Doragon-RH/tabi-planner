@@ -1,5 +1,8 @@
 """Real Gurobi/OSRM/queue test on a tiny explicitly synthetic local road graph."""
 
+import json
+import os
+from contextlib import nullcontext
 from datetime import date, time
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -15,6 +18,7 @@ from app.services.optimization.queue_contracts import (
     JobView,
     validate_job_result,
 )
+from scripts.catalog_login_integration import disposable_catalog
 from scripts.queue_integration import disposable_queue, expect
 
 DAY = date(2027, 4, 1)
@@ -93,18 +97,108 @@ def fixture() -> tuple[TripDraft, JobRequest]:
     return draft, request
 
 
+def catalog_records(draft: TripDraft, request: JobRequest) -> bytes:
+    """A separate, explicitly synthetic catalog on exactly the fixture road graph."""
+    version = "synthetic-solver-" + uuid4().hex
+
+    def clock(minutes: int) -> str:
+        return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+    return json.dumps(
+        [
+            {
+                "source": "osm",
+                "source_id": f"fixture/{index}",
+                "dataset_version": version,
+                "license": "test-only",
+                "name": candidate.location.name,
+                "latitude": candidate.location.latitude,
+                "longitude": candidate.location.longitude,
+                "category": candidate.category,
+                "region": "Synthetic solver region",
+                "opening_hours": f"{clock(window.opens)}-{clock(window.closes)}",
+            }
+            for index, (candidate, window) in enumerate(
+                zip(draft.candidates, request.windows, strict=True), start=1
+            )
+        ]
+    ).encode()
+
+
+def select_catalog_input(
+    api: TestClient, draft: TripDraft, request: JobRequest
+) -> tuple[TripDraft, JobRequest]:
+    selected = []
+    windows = []
+    for candidate, evidence in zip(draft.candidates, request.windows, strict=True):
+        response = expect(
+            api.get(
+                "/api/v1/places/search",
+                params={"q": candidate.location.name, "region": "Synthetic solver region"},
+            ),
+            200,
+            "find synthetic facility",
+        ).json()["places"]
+        assert len(response) == 1
+        place = response[0]
+        assert place["license"] == "test-only"
+        assert place["category"] == candidate.category
+        lookup = expect(
+            api.get(
+                "/api/v1/places/opening-hours",
+                params={"catalog_id": place["catalog_id"], "day": DAY.isoformat()},
+            ),
+            200,
+            "retrieve recorded opening window",
+        ).json()
+        assert lookup["status"] == "weekly_windows"
+        assert lookup["place"] == place
+        assert lookup["windows"] == [{"opens": evidence.opens, "closes": evidence.closes}]
+        assert lookup["source_label"].startswith("OSM opening_hours")
+        # Simulate the user's explicit selection, not an automatic opening-hours guarantee.
+        selected.append(
+            VisitCandidate(
+                id=candidate.id,
+                location=Location(
+                    name=place["name"],
+                    latitude=place["latitude"],
+                    longitude=place["longitude"],
+                    catalog_id=place["catalog_id"],
+                ),
+                category=place["category"],
+                priority=candidate.priority,
+                dwell_minutes=candidate.dwell_minutes,
+                added_via="search",
+            )
+        )
+        windows.append(evidence.model_copy(update={"source": lookup["source_label"]}))
+    return (
+        draft.model_copy(update={"candidates": selected}),
+        request.model_copy(update={"windows": windows}),
+    )
+
+
 def exercise_solver(db_url: str, headers: dict[str, str], owner: str) -> None:
     draft, request = fixture()
+    catalog_scope = (
+        disposable_catalog(db_url, catalog_records(draft, request), len(draft.candidates))
+        if os.environ.get("GITHUB_ACTIONS") == "true"
+        else nullcontext()
+    )
     with (
         disposable_queue(db_url) as store,
+        catalog_scope,
         patch.dict("os.environ", {"OSRM_BASE_URL": OSRM_FIXTURE}),
         TestClient(create_app()) as api,
     ):
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            draft, request = select_catalog_input(api, draft, request)
         created = expect(
             api.post("/api/v1/trips", headers=headers, json=draft.model_dump(mode="json")),
             201,
             "create synthetic solver trip",
         ).json()
+        assert created["draft"] == draft.model_dump(mode="json")
         path = "/api/v1/trips/" + created["id"]
         jobs = path + "/optimization-jobs"
         first = JobView.model_validate(
@@ -181,3 +275,5 @@ def exercise_solver(db_url: str, headers: dict[str, str], owner: str) -> None:
         store.purge_trip(UUID(owner), UUID(created["id"]))
         assert store.claim_next() is None
     print("Real Gurobi, synthetic OSRM Route/Table, Auth and shared queue end-to-end passed")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print("PostGIS search and selected opening hours to saved trip and solver passed")
