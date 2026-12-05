@@ -90,7 +90,11 @@ def convert(
                 category = "other" if is_lodging else osm_category(tags)
                 kind = row.get("type")
                 source_id = row.get("id")
-                if kind not in {"node", "way", "relation"} or type(source_id) is not int:
+                if (
+                    kind not in {"node", "way", "relation"}
+                    or type(source_id) is not int
+                    or source_id <= 0
+                ):
                     raise ValueError("invalid OSM identity")
                 identity = f"{kind}/{source_id}"
                 # Only nodes have actual point positions. Other objects need reviewed entrances.
@@ -131,6 +135,9 @@ def convert(
                     raise ValueError("expected point geometry")
                 longitude, latitude = coords[:2]
                 opening_hours = None
+            # Reject coercion of booleans and strings into real-world coordinates.
+            if type(latitude) not in {int, float} or type(longitude) not in {int, float}:
+                raise ValueError("coordinates must be numeric JSON values")
             if not isinstance(name, str) or not name.strip():
                 rejected["unnamed"] += 1
                 continue
