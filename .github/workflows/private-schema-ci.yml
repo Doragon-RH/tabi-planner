@@ -26,6 +26,15 @@ jobs:
           test -f supabase/migrations/20261205012333_facility_catalog.sql
           test -f supabase/migrations/20261205012334_billing_ledger.sql
           sha256sum supabase/migrations/20261205012333_facility_catalog.sql supabase/migrations/20261205012334_billing_ledger.sql
+      - name: Generate paid-admission migration candidate
+        run: |
+          supabase migration new --help
+          supabase migration new atomic_paid_admission
+          set -- supabase/migrations/*_atomic_paid_admission.sql
+          test "$#" = 1
+          test -f "$1"
+          echo "Generated candidate: $1"
+          cp supabase/schema-drafts/atomic-paid-admission.sql "$1"
       - name: Apply to fresh disposable local database
         run: |
           supabase db start --help
