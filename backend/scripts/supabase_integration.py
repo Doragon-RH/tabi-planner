@@ -14,6 +14,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from scripts.billing_api_integration import exercise_ledger
 from scripts.queue_integration import exercise_queue
 
 
@@ -128,6 +129,8 @@ def main() -> None:
                 check(api.get(path, headers=h1), 404, "deleted trip is absent")
 
             exercise_queue(env["DB_URL"], h1, h2, one["id"])
+            if os.environ.get("GITHUB_ACTIONS") == "true" and len(sys.argv) == 2:
+                exercise_ledger(env["DB_URL"], h1, h2, one["id"])
             if len(sys.argv) == 3:
                 from scripts.queue_paid_integration import exercise_paid_comparison
                 from scripts.queue_solver_integration import exercise_solver
