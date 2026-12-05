@@ -40,6 +40,8 @@ def configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "LOCAL_PLACE_POSTGRES_SHA256",
         "LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC",
         "HOSTED_QUEUE_API_ENABLED",
+        "HOSTED_PRODUCTION_RELEASE_REVIEWED",
+        "HOSTED_PLACE_POSTGRES_IMPORT_URL",
     ):
         monkeypatch.delenv(key, raising=False)
     return ca
@@ -118,3 +120,27 @@ def test_preview_reader_uses_tls_and_rejects_synthetic_snapshot(
     assert "set transaction read only" in statements
     assert "set local role tabi_catalog_reader" in statements
     assert not any("select record from tabi_catalog.places" in stmt for stmt in statements)
+
+
+def test_production_catalog_requires_separate_release_review(
+    configured: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(ValueError, match="release review"):
+        configured_hosted_catalog("production")
+    monkeypatch.setenv("HOSTED_PRODUCTION_RELEASE_REVIEWED", "1")
+    assert isinstance(configured_hosted_catalog("production"), HostedPostgisReader)
+    monkeypatch.setenv("HOSTED_PLACE_CATALOG_REVIEWED", "0")
+    with pytest.raises(ValueError, match="provenance"):
+        configured_hosted_catalog("production")
+
+
+def test_import_and_search_logins_are_not_interchangeable(configured: Path) -> None:
+    url = URL.replace("_api_", "_import_")
+    settings = HostedCatalogConnection.parse(url, AUTH, DIGEST, configured, purpose="import")
+    with pytest.raises(ValueError):
+        HostedPostgisReader(settings)
+    with pytest.raises(ValueError):
+        HostedCatalogConnection.parse(url, AUTH, DIGEST, configured)
+    with pytest.raises(ValueError):
+        HostedCatalogConnection.parse(URL, AUTH, DIGEST, configured, purpose="import")
