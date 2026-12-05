@@ -1,0 +1,46 @@
+name: Hosted Frontend Static Build
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/hosted-frontend-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-build:
+    strategy:
+      matrix:
+        mode: [preview, production]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TABI_HOSTED_BUILD: ${{ matrix.mode }}
+      TABI_STATIC_EXPORT: "1"
+      NEXT_PUBLIC_API_BASE_URL: "https://api.fixture.example"
+      NEXT_PUBLIC_SUPABASE_URL: "https://auth.fixture.example"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_only"
+      NEXT_PUBLIC_LOCAL_OPTIMIZATION: "0"
+      NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: "0"
+      NEXT_PUBLIC_PREVIEW_OPTIMIZATION: ${{ matrix.mode == 'preview' && '1' || '0' }}
+      NEXT_PUBLIC_PRODUCTION_OPTIMIZATION: ${{ matrix.mode == 'production' && '1' || '0' }}
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build:hosted
+      - run: test -s out/index.html && test -s out/404.html
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test

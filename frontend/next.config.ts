@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  ...(process.env.TABI_STATIC_EXPORT === "1" ? { output: "export" } : {}),
 };
 
 export default nextConfig;
