@@ -143,14 +143,16 @@ def build_network(
         starts[a.id] = list(range(lo, hi + 1))
 
     arcs: list[Arc] = []
-    reached: set[Node] = {SOURCE}
+    activity_order = {a.id: index for index, a in enumerate(day.activities)}
+    reached_by_cell: dict[int, set[int]] = defaultdict(set)
 
     def append(arc: Arc) -> None:
         check_deadline()
         if len(arcs) >= arc_limit:
             raise TimeoutError("Network arc budget exceeded")
         arcs.append(arc)
-        reached.add(arc.v)
+        if arc.v[0] in activity_order:
+            reached_by_cell[arc.v[1]].add(activity_order[arc.v[0]])
 
     def connect(u: Node, origin: str, end: int, b: Activity) -> None:
         check_deadline()
@@ -182,13 +184,12 @@ def build_network(
 
     for b in day.activities:
         connect(SOURCE, day.origin, 0, b)
-    # All activity arcs advance time strictly (duration is positive). The same
-    # forward traversal works for static and scheduled networks, avoiding dead states.
+    # All activity arcs advance time strictly (duration is positive). Visit only
+    # reached states in each cell, retaining the original activity order.
     for t in range(horizon):
         check_deadline()
-        for a in day.activities:
-            if (a.id, t) in reached:
-                expand(a, t)
+        for index in sorted(reached_by_cell.pop(t, ())):
+            expand(day.activities[index], t)
 
     outgoing: dict[Node, list[Node]] = defaultdict(list)
     incoming: dict[Node, list[Node]] = defaultdict(list)
