@@ -55,9 +55,8 @@ def inference_candidates(
         candidates = narrowed_candidates(interests, candidates)
     if mode == "guarded_flat" and len(candidates) > FLAT_MODEL_CANDIDATES:
         # Retain explicit names first, then the existing deterministic shortlist order.
-        candidates = sorted(
-            candidates, key=lambda p: not interest_matches(interests, p)[0]
-        )[:FLAT_MODEL_CANDIDATES]
+        ordered = sorted(candidates, key=lambda p: not interest_matches(interests, p)[0])
+        candidates = ordered[:FLAT_MODEL_CANDIDATES]
     return candidates
 
 
