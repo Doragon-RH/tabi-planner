@@ -8,6 +8,10 @@ on:
         description: "Also verify the same regional catalog in disposable PostGIS"
         type: boolean
         default: false
+      verify_solver:
+        description: "Also verify real regional facilities through Auth, PostGIS, OSRM and evaluation solver"
+        type: boolean
+        default: false
       verify_transit:
         description: "Also verify the audited Megurin GTFS in real OTP"
         type: boolean
@@ -29,7 +33,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       ((github.event.label.name == 'regional-pbf-verification' ||
         github.event.label.name == 'regional-transit-verification' ||
-        github.event.label.name == 'regional-catalog-verification') &&
+        github.event.label.name == 'regional-catalog-verification' ||
+        github.event.label.name == 'regional-solver-verification') &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -89,22 +94,31 @@ jobs:
           done
           exit 1
       - uses: supabase/setup-cli@v3
-        if: ${{ inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification' }}
+        if: ${{ inputs.verify_catalog || inputs.verify_solver || github.event.label.name == 'regional-catalog-verification' || github.event.label.name == 'regional-solver-verification' }}
         with:
           version: 3.5.0
-      - name: Verify the same real regional catalog in disposable PostGIS
-        if: ${{ inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification' }}
+      - name: Start disposable PostGIS and Auth
+        if: ${{ inputs.verify_catalog || inputs.verify_solver || github.event.label.name == 'regional-catalog-verification' || github.event.label.name == 'regional-solver-verification' }}
         run: |
-          docker rm -f tabi-osrm-pbf-ci
           umask 077
           supabase start --output-format json > "$RUNNER_TEMP/regional-db-start.json"
           supabase status -o json > "$RUNNER_TEMP/regional-db-status.json"
           cd backend
           uv pip install --no-deps --require-hashes --only-binary :all: -r scripts/queue-test-requirements.txt
+      - name: Verify the same real regional catalog in disposable PostGIS
+        if: ${{ inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification' }}
+        working-directory: backend
+        run: |
           uv run --no-sync python -m scripts.regional_postgis \
             --directory "$RUNNER_TEMP/regional-pbf" --status "$RUNNER_TEMP/regional-db-status.json"
+      - name: Verify actual OSM facilities through search, saved trip, real OSRM and evaluation solver
+        if: ${{ inputs.verify_solver || github.event.label.name == 'regional-solver-verification' }}
+        working-directory: backend
+        run: |
+          uv pip install --no-deps gurobipy==14.0.0
+          uv run --no-sync python -m scripts.supabase_integration "$RUNNER_TEMP/regional-db-status.json" --regional-solver "$RUNNER_TEMP/regional-pbf"
       - name: Stop disposable database
-        if: ${{ always() && (inputs.verify_catalog || github.event.label.name == 'regional-catalog-verification') }}
+        if: ${{ always() && (inputs.verify_catalog || inputs.verify_solver || github.event.label.name == 'regional-catalog-verification' || github.event.label.name == 'regional-solver-verification') }}
         run: |
           rm -f "$RUNNER_TEMP/regional-db-start.json" "$RUNNER_TEMP/regional-db-status.json"
           if command -v supabase >/dev/null; then supabase stop; fi
