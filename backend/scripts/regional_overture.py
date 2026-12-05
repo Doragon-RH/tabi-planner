@@ -1,25 +1,27 @@
 """Explicit, bounded development check of a dated public Overture Places extract."""
 
 import argparse
+import gzip
 import hashlib
 import json
 from collections.abc import Iterable
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.request import urlopen
 
 from app.services.places.catalog import PlaceCatalog
 from app.services.places.import_catalog import convert, load_overture_policy
 from app.services.places.snapshot import validate_reviewed_records
 
 RELEASE = "2026-11-18.0"
-SOURCE = (
-    f"s3://overturemaps-us-west-2/release/{RELEASE}/theme=places/type=place/*.parquet"
-)
+SOURCE = f"s3://overturemaps-us-west-2/release/{RELEASE}/theme=places/type=place/*.parquet"
 LICENSE = "CDLA-Permissive-2.0"
 REGION = "上野周辺"
 WEST, SOUTH, EAST, NORTH = 139.77, 35.71, 139.78, 35.72
 MAX_ROWS = 5000
 MAX_BYTES = 10_000_000
+MAX_EXTENSION_BYTES = 128_000_000
 
 # Only the Meta dataset is selected for this initial evaluation, based on the
 # published attribution page. Missing source-level license is explicitly reviewed.
@@ -124,6 +126,25 @@ def verify(raw: bytes) -> dict[str, Any]:
     }
 
 
+def fetch_signed_extension(directory: Path, name: str) -> Path:
+    # HTTPS bootstrap via the standard library avoids httpfs depending on itself.
+    url = f"https://extensions.duckdb.org/v1.4.4/linux_amd64/{name}.duckdb_extension.gz"
+    with urlopen(url, timeout=60) as response:
+        if response.geturl() != url:
+            raise ValueError("Unexpected extension download redirect")
+        compressed = response.read(MAX_EXTENSION_BYTES + 1)
+    if len(compressed) > MAX_EXTENSION_BYTES:
+        raise ValueError("Extension download exceeds limit")
+    with gzip.GzipFile(fileobj=BytesIO(compressed)) as stream:
+        binary = stream.read(MAX_EXTENSION_BYTES + 1)
+    if len(binary) > MAX_EXTENSION_BYTES:
+        raise ValueError("Extension binary exceeds limit")
+    path = directory / f"{name}.duckdb_extension"
+    with path.open("xb") as stream:
+        stream.write(binary)
+    return path.resolve()
+
+
 def download(directory: Path) -> dict[str, Any]:
     # Imported only in the explicitly invoked development tool; not a runtime dependency.
     import duckdb
@@ -132,11 +153,9 @@ def download(directory: Path) -> dict[str, Any]:
     with duckdb.connect(":memory:") as db:
         db.execute("SET threads=2")
         db.execute("SET memory_limit='768MB'")
-        db.execute("SET custom_extension_repository='https://extensions.duckdb.org'")
-        db.execute("INSTALL httpfs")
-        db.execute("LOAD httpfs")
-        db.execute("INSTALL spatial")
-        db.execute("LOAD spatial")
+        # Loading locally still enforces DuckDB's default extension signature checks.
+        for extension in ("httpfs", "spatial"):
+            db.load_extension(str(fetch_signed_extension(directory, extension)))
         db.execute("SET s3_region='us-west-2'")
         cursor = db.execute(
             f"""
@@ -144,9 +163,19 @@ def download(directory: Path) -> dict[str, Any]:
                    operating_status, CAST(sources AS JSON), ST_AsGeoJSON(geometry)
             FROM read_parquet('{SOURCE}')
             WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
+              AND ST_X(geometry) BETWEEN ? AND ? AND ST_Y(geometry) BETWEEN ? AND ?
             LIMIT {MAX_ROWS + 1}
             """,
-            [WEST, EAST, SOUTH, NORTH],
+            [
+                WEST - 0.00002,
+                EAST + 0.00002,
+                SOUTH - 0.00002,
+                NORTH + 0.00002,
+                WEST,
+                EAST,
+                SOUTH,
+                NORTH,
+            ],
         )
         document = feature_document(cursor.fetchall())
     raw = json.dumps(document, ensure_ascii=False, allow_nan=False).encode()
