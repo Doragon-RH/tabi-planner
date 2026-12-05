@@ -70,3 +70,22 @@ def test_benchmark_audits_actual_gated_codes_not_original_shortlist() -> None:
     )
     assert summarize(trials)["raw_unknown_ids"] == 7
     assert all(t.status == "raw_output_invalid" for t in trials if t.inference_calls)
+
+
+def test_named_exclusion_does_not_exclude_the_entire_category() -> None:
+    assert names("青葉美術館は不要、博物館に行きたい") == {
+        "青葉歴史博物館",
+        "桜川美術館",
+    }
+    assert names("青葉美術館は不要") == {
+        "青葉歴史博物館",
+        "青葉庭園",
+        "青葉食堂",
+        "桜川美術館",
+        "桜川公園",
+    }
+    assert names("青葉歴史博物館に行きたい") == {"青葉歴史博物館"}
+
+
+def test_double_negation_is_not_a_hard_exclusion() -> None:
+    assert narrowed_candidates("美術館に行かないわけではない", records()) == records()

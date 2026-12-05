@@ -28,12 +28,16 @@ def narrowed_candidates(interests: str, candidates: list[CatalogPlace]) -> list[
         return candidates
     # Quotations, comparisons, conditionals and alternative requests are not
     # sufficiently understood by these small rules.
-    if any(mark in interests for mark in ("「", "」", "『", "』", '"', "もし", "場合", "よりも")):
+    ambiguous = (
+        "「", "」", "『", "』", '"', "もし", "場合", "よりも",
+        "わけではない", "とは限らない", "ないことはない",
+    )
+    if any(mark in interests for mark in ambiguous):
         return candidates
 
-    def polarity(term: str) -> tuple[bool, bool]:
+    def polarity(term: str, scope: list[str]) -> tuple[bool, bool]:
         positive = negative = False
-        for clause in clauses:
+        for clause in scope:
             for match in re.finditer(re.escape(term), clause):
                 if NEGATIVE_SUFFIX.match(clause[match.end() :]):
                     negative = True
@@ -41,11 +45,32 @@ def narrowed_candidates(interests: str, candidates: list[CatalogPlace]) -> list[
                     positive = True
         return positive, negative
 
+    # Match complete known names before interpreting generic category terms.
+    # Otherwise "青葉美術館は不要" also incorrectly excludes every museum.
+    positive_names: set[str] = set()
+    negative_names: set[str] = set()
+    known_names = {normalize(place.name) for place in candidates if len(normalize(place.name)) >= 2}
+    for place in candidates:
+        name = normalize(place.name)
+        if name not in known_names:
+            continue
+        positive, negative = polarity(name, clauses)
+        if positive:
+            positive_names.add(place.catalog_id)
+        if negative:
+            negative_names.add(place.catalog_id)
+    if positive_names & negative_names:
+        return candidates
+
+    category_clauses = list(clauses)
+    for name in sorted(known_names, key=lambda value: (-len(value), value)):
+        category_clauses = [clause.replace(name, " ") for clause in category_clauses]
+
     positive_categories: set[Category] = set()
     negative_categories: set[Category] = set()
     for category, terms in INTEREST_TERMS.items():
         for term in terms:
-            positive, negative = polarity(normalize(term))
+            positive, negative = polarity(normalize(term), category_clauses)
             if positive:
                 positive_categories.add(category)
             if negative:
@@ -53,19 +78,6 @@ def narrowed_candidates(interests: str, candidates: list[CatalogPlace]) -> list[
     if positive_categories & negative_categories:
         return candidates
 
-    positive_names: set[str] = set()
-    negative_names: set[str] = set()
-    for place in candidates:
-        name = normalize(place.name)
-        if len(name) < 2:
-            continue
-        positive, negative = polarity(name)
-        if positive:
-            positive_names.add(place.catalog_id)
-        if negative:
-            negative_names.add(place.catalog_id)
-    if positive_names & negative_names:
-        return candidates
     allowed = [
         p
         for p in candidates
