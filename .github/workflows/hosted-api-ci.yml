@@ -19,7 +19,10 @@ permissions:
   contents: read
 
 jobs:
-  preview-image:
+  hosted-image:
+    strategy:
+      matrix:
+        environment: [preview, production]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -30,12 +33,12 @@ jobs:
         run: |
           docker run --rm -i --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
             --entrypoint python \
-            -e APP_ENV=preview -e HOSTED_QUEUE_API_ENABLED=1 \
-            -e HOSTED_SOLVER_LICENSE_REVIEWED=1 \
+            -e APP_ENV=${{ matrix.environment }} -e HOSTED_QUEUE_API_ENABLED=1 \
+            -e HOSTED_SOLVER_LICENSE_REVIEWED=1 -e HOSTED_PRODUCTION_RELEASE_REVIEWED=${{ matrix.environment == 'production' && '1' || '0' }} \
             -e SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co \
             -e SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
             -e HOSTED_QUEUE_CA_FILE=/etc/ssl/certs/ca-certificates.crt \
-            -e HOSTED_QUEUE_DATABASE_URL=postgresql://tabi_queue_api_preview:fixture@db.abcdefghijklmnopqrst.supabase.co:5432/postgres \
+            -e HOSTED_QUEUE_DATABASE_URL=postgresql://tabi_queue_api_${{ matrix.environment }}:fixture@db.abcdefghijklmnopqrst.supabase.co:5432/postgres \
             tabi-queue-api-ci - <<'PY'
           import os
           import subprocess
@@ -56,7 +59,7 @@ jobs:
           try:
               for attempt in range(30):
                   if process.poll() is not None:
-                      raise RuntimeError("Preview API exited before startup")
+                      raise RuntimeError("Hosted API exited before startup")
                   try:
                       with urlopen("http://127.0.0.1:9090/health", timeout=1) as response:
                           assert response.status == 200
@@ -64,7 +67,7 @@ jobs:
                   except (URLError, TimeoutError):
                       time.sleep(0.25)
               else:
-                  raise RuntimeError("Preview API did not become ready")
+                  raise RuntimeError("Hosted API did not become ready")
 
               def status(path):
                   try:
@@ -75,7 +78,7 @@ jobs:
 
               assert status("/api/v1/trips/11111111-1111-4111-8111-111111111111/optimization-jobs") == 401
               assert status("/docs") == 404
-              print("Offline preview queue API image and authentication boundary passed")
+              print("Offline hosted queue API image and authentication boundary passed")
           finally:
               process.terminate()
               process.wait(timeout=5)
@@ -88,15 +91,3 @@ jobs:
           status=$?
           set -e
           test "$status" = 1
-
-      - name: Confirm reviewed production image can register the authenticated routes offline
-        run: |
-          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
-            --entrypoint python \
-            -e APP_ENV=production -e HOSTED_QUEUE_API_ENABLED=1 \
-            -e HOSTED_SOLVER_LICENSE_REVIEWED=1 -e HOSTED_PRODUCTION_RELEASE_REVIEWED=1 \
-            -e SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co \
-            -e SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
-            -e HOSTED_QUEUE_CA_FILE=/etc/ssl/certs/ca-certificates.crt \
-            -e HOSTED_QUEUE_DATABASE_URL=postgresql://tabi_queue_api_production:fixture@db.abcdefghijklmnopqrst.supabase.co:5432/postgres \
-            tabi-queue-api-ci -c 'from fastapi.testclient import TestClient; from app.main import app; client = TestClient(app); assert client.get("/api/v1/trips/11111111-1111-4111-8111-111111111111/optimization-jobs").status_code == 401; assert client.get("/docs").status_code == 404'
