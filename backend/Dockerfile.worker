@@ -16,5 +16,6 @@ RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home a
 USER app
 ENV PATH="/app/.venv/bin:$PATH"
 # No HTTP listener or embedded credentials. Deliberate --run is required.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s CMD ["python", "-m", "app.services.optimization.hosted_worker", "--check-health"]
 ENTRYPOINT ["python", "-m", "app.services.optimization.hosted_worker"]
 CMD ["--check-config"]
