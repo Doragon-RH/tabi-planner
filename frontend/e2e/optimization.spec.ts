@@ -50,9 +50,10 @@ const cors = {
   "access-control-allow-headers": "*",
 };
 
-test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1", "Dedicated mock-auth optimization build");
+const preview = process.env.NEXT_PUBLIC_PREVIEW_OPTIMIZATION === "1";
+test.skip(process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION !== "1" && !preview, "Dedicated mock-auth optimization build");
 
-for (const scenario of ["single", "transit", "paid", "fixed", "undecided", "catalog"]) {
+for (const scenario of (preview ? ["single", "transit"] : ["single", "transit", "paid", "fixed", "undecided", "catalog"])) {
 const paid = scenario === "paid";
 const transit = scenario === "transit";
 const multi = scenario !== "single" && !paid && !transit;
@@ -123,6 +124,7 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     expect(req.headers().authorization).toBe("Bearer " + token);
+    if (preview) expect(new URL(req.url()).origin).toBe("https://api.fixture.example");
     const path = new URL(req.url()).pathname;
     if (path.endsWith("/optimization-entitlement")) return route.fulfill({ headers: cors, json: { tier: paid ? "paid" : "free", max_plans: requested } });
     if (path.endsWith("/optimization-jobs")) {
@@ -202,7 +204,8 @@ test(`saved ${scenario} trip can generate and recover a plan without showing sta
   };
   await openSaved();
   const section = page.getByRole("region", { name: "旅程の計算" });
-  if (transit) await expect(section.getByText(/公共交通（時刻表・開発検証用）/)).toBeVisible();
+  await expect(section.getByRole("heading", { name: preview ? "旅程を計算する（検証環境）" : "旅程を計算する（開発用）" })).toBeVisible();
+  if (transit) await expect(section.getByText(preview ? /公共交通（時刻表・検証環境）/ : /公共交通（時刻表・開発検証用）/)).toBeVisible();
   if (undecided) {
     const options = section.getByRole("region", { name: "未予約の宿泊候補" });
     if (catalog) {

@@ -98,3 +98,16 @@ def test_cli_never_echoes_configuration_values(
     file.write_text('{"preview":{},"preview":{}}', encoding="utf-8")
     with pytest.raises(SystemExit):
         main([str(file)])
+
+
+def test_preview_optimization_flags_are_paired_and_production_is_disabled() -> None:
+    data = manifest()
+    data["preview"]["frontend"]["NEXT_PUBLIC_PREVIEW_OPTIMIZATION"] = "1"
+    with pytest.raises(ValueError, match="must match"):
+        validate_release(data)
+    data["preview"]["backend"]["HOSTED_QUEUE_API_ENABLED"] = "1"
+    validate_release(data)
+    data["production"]["frontend"]["NEXT_PUBLIC_PREVIEW_OPTIMIZATION"] = "1"
+    data["production"]["backend"]["HOSTED_QUEUE_API_ENABLED"] = "1"
+    with pytest.raises(ValueError, match="disabled in production"):
+        validate_release(data)

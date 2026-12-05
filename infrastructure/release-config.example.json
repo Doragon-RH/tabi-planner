@@ -5,14 +5,16 @@
       "NEXT_PUBLIC_API_BASE_URL": "https://api-preview.example.test",
       "NEXT_PUBLIC_SUPABASE_URL": "https://auth-preview.example.test",
       "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_preview_fixture",
-      "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0"
+      "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
+      "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0"
     },
     "backend": {
       "origin": "https://api-preview.example.test",
       "APP_ENV": "preview",
       "CORS_ORIGINS": "https://preview.example.test",
       "SUPABASE_URL": "https://auth-preview.example.test",
-      "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_preview_fixture"
+      "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_preview_fixture",
+      "HOSTED_QUEUE_API_ENABLED": "0"
     }
   },
   "production": {
@@ -21,14 +23,16 @@
       "NEXT_PUBLIC_API_BASE_URL": "https://api-production.example.test",
       "NEXT_PUBLIC_SUPABASE_URL": "https://auth-production.example.test",
       "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_production_fixture",
-      "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0"
+      "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
+      "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0"
     },
     "backend": {
       "origin": "https://api-production.example.test",
       "APP_ENV": "production",
       "CORS_ORIGINS": "https://production.example.test",
       "SUPABASE_URL": "https://auth-production.example.test",
-      "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_production_fixture"
+      "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_production_fixture",
+      "HOSTED_QUEUE_API_ENABLED": "0"
     }
   }
 }
