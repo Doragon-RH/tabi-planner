@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from test_local_jobs import fixture
 
+from app.services.billing.entitlements import PlanAccessDenied
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.jobs import JobConflict, JobNotFound, QueueUnavailable
 from app.services.optimization.postgres_jobs import (
@@ -177,3 +178,32 @@ def test_malformed_database_row_does_not_become_a_valid_job() -> None:
     db = Scripted([('{"id":"not-a-uuid"}',)])
     with pytest.raises(QueueUnavailable, match="Invalid stored"):
         PostgresJobStore(db.transaction).for_revision(uuid4(), uuid4(), 1)
+
+
+def test_paid_admission_rechecks_grant_inside_submit_transaction() -> None:
+    owner, trip, identity = uuid4(), uuid4(), uuid4()
+    draft, request = fixture()
+    request = request.model_copy(update={"requested_plans": 2})
+    db = Scripted([("",), ("",), ("false",)])
+    store = PostgresJobStore(db.transaction, ledger_authorization=True)
+    with pytest.raises(PlanAccessDenied):
+        store.submit(owner, trip, draft, request, authorized_max_plans=3)
+    assert db.rolled_back == 1 and db.committed == 0
+    assert len(db.calls) == 3
+    assert "maintain()" in db.calls[0][0]
+    assert "pg_advisory_xact_lock(84109,2)" in db.calls[1][0]
+    assert "order by revision desc limit 1" in db.calls[2][0]
+    assert db.calls[2][1] == (str(owner), str(trip))
+    assert not any("tabi_queue.submit(" in statement for statement, _ in db.calls)
+    db.rows.extend([("",), ("",), ("true",), (stored(owner, trip, identity, draft, request),)])
+    assert store.submit(owner, trip, draft, request, authorized_max_plans=3).id == identity
+    assert db.committed == 1
+
+
+def test_ledger_disabled_keeps_free_submission_boundary() -> None:
+    owner, trip, identity = uuid4(), uuid4(), uuid4()
+    draft, request = fixture()
+    db = Scripted([(stored(owner, trip, identity, draft, request),)])
+    store = PostgresJobStore(db.transaction, ledger_authorization=True)
+    assert store.submit(owner, trip, draft, request).id == identity
+    assert len(db.calls) == 1 and "tabi_queue.submit(" in db.calls[0][0]

@@ -62,3 +62,20 @@ def test_search_is_parameterized_and_radius_is_bounded() -> None:
         reader.nearby(35, 135, 50_001)
     with pytest.raises(ValueError):
         reader.nearby(float("nan"), 135, 1)
+
+
+def test_reviewed_reader_rechecks_returned_provenance() -> None:
+    connection = Mock()
+    connection.execute.return_value.fetchone.return_value = (False, 1, 1)
+    reader = PostgisCatalog(connection, "a" * 64, require_reviewed=True)
+    connection.execute.return_value.fetchall.return_value = [(row(),)]
+    with pytest.raises(ValueError, match="provenance"):
+        reader.search("検証施設")
+    reviewed = row(dataset_version="2026-12-01T00:00:00Z", license="ODbL-1.0")
+    connection.execute.return_value.fetchall.return_value = [(reviewed,)]
+    assert reader.search("検証施設")[0].catalog_id == "osm:node/1"
+    connection.execute.return_value.fetchone.return_value = (row(),)
+    with pytest.raises(ValueError, match="provenance"):
+        reader.get("osm:node/1")
+    connection.execute.return_value.fetchone.return_value = (reviewed,)
+    assert reader.get("osm:node/1").catalog_id == "osm:node/1"

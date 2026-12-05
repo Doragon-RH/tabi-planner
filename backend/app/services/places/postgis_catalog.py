@@ -89,7 +89,16 @@ def import_snapshot(connection: Any, raw: bytes, *, synthetic: bool = False) -> 
 class PostgisCatalog:
     """Search only explicitly selected complete snapshots; never fall back to other versions."""
 
-    def __init__(self, connection: Any, digest: str, *, allow_synthetic: bool = False) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        digest: str,
+        *,
+        allow_synthetic: bool = False,
+        require_reviewed: bool = False,
+    ) -> None:
+        if require_reviewed and allow_synthetic:
+            raise ValueError("Reviewed catalog cannot allow synthetic data")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid snapshot digest")
         row = connection.execute(
@@ -102,13 +111,21 @@ class PostgisCatalog:
             raise ValueError("Snapshot unavailable, synthetic or incomplete")
         self.connection = connection
         self.digest = digest
+        self.require_reviewed = require_reviewed
+
+    def reviewed(self, places: list[CatalogPlace]) -> list[CatalogPlace]:
+        if self.require_reviewed and places:
+            validate_reviewed_records(places)
+        return places
 
     def get(self, catalog_id: str) -> CatalogPlace | None:
         row = self.connection.execute(
             "select record from tabi_catalog.places where digest=%s and catalog_id=%s",
             (self.digest, catalog_id),
         ).fetchone()
-        return CatalogPlace.model_validate(row[0]) if row is not None else None
+        if row is None:
+            return None
+        return self.reviewed([CatalogPlace.model_validate(row[0])])[0]
 
     def search(
         self,
@@ -139,7 +156,7 @@ class PostgisCatalog:
         statement += ' order by (name_norm=%s) desc, catalog_id collate "C" limit %s'
         parameters.extend((name, limit))
         rows = self.connection.execute(statement, parameters).fetchall()
-        return [CatalogPlace.model_validate(row[0]) for row in rows]
+        return self.reviewed([CatalogPlace.model_validate(row[0]) for row in rows])
 
     def nearby(
         self,
@@ -174,7 +191,9 @@ class PostgisCatalog:
         statement += ' order by meters, p.catalog_id collate "C" limit %s'
         parameters.append(limit)
         rows = self.connection.execute(statement, parameters).fetchall()
-        return [(CatalogPlace.model_validate(row[0]), float(row[1])) for row in rows]
+        result = [(CatalogPlace.model_validate(row[0]), float(row[1])) for row in rows]
+        self.reviewed([place for place, _ in result])
+        return result
 
     def scoped_records(self, region: str, category: Category | None) -> PlaceCatalog:
         # Keep the existing ranking and distance semantics on bounded regional snapshots.
@@ -191,7 +210,7 @@ class PostgisCatalog:
         rows = self.connection.execute(statement, parameters).fetchall()
         if len(rows) > MAX_CATALOG_RECORDS:
             raise ValueError("Catalog scope exceeds the regional snapshot bound")
-        return PlaceCatalog(CatalogPlace.model_validate(row[0]) for row in rows)
+        return PlaceCatalog(self.reviewed([CatalogPlace.model_validate(row[0]) for row in rows]))
 
     def meal_suggestions(
         self,

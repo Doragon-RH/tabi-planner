@@ -1,9 +1,9 @@
-"""Optional local PostGIS reader; hosted API continues to use reviewed file snapshots."""
+"""Local and shared PostGIS reader boundaries."""
 
 import os
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from importlib import import_module
 from threading import BoundedSemaphore
@@ -77,46 +77,11 @@ def checked_catalog_role(connection: Any, username: str, *, importing: bool = Fa
         raise CatalogUnavailable("Local catalog role verification failed")
 
 
-class LocalPostgisReader:
-    def __init__(self, settings: LocalCatalogConnection) -> None:
-        if not re.fullmatch(r"tabi_catalog_api_[a-z0-9_]{1,40}", settings.username):
-            raise ValueError("A dedicated local reader login is required")
-        self.settings = settings
-        self._slot = BoundedSemaphore(2)
+class PostgisReader:
+    """Common catalog API over a short, read-only database transaction."""
 
-    @contextmanager
-    def reader(self) -> Iterator[PostgisCatalog]:
-        if not self._slot.acquire(timeout=2):
-            raise CatalogUnavailable("Local catalog capacity exceeded")
-        try:
-            try:
-                driver = import_module("psycopg")
-            except ImportError:
-                raise CatalogUnavailable("Install the reviewed local database driver") from None
-            try:
-                with driver.connect(
-                    host=self.settings.host,
-                    hostaddr=self.settings.host,
-                    port=self.settings.port,
-                    dbname="postgres",
-                    user=self.settings.username,
-                    password=self.settings.password,
-                    sslmode="disable",
-                    connect_timeout=5,
-                    prepare_threshold=None,
-                ) as conn:
-                    conn.execute("set transaction read only")
-                    conn.execute("set local statement_timeout = '5s'")
-                    conn.execute("set local lock_timeout = '2s'")
-                    conn.execute("set local idle_in_transaction_session_timeout = '5s'")
-                    checked_catalog_role(conn, self.settings.username)
-                    yield PostgisCatalog(
-                        conn, self.settings.digest, allow_synthetic=self.settings.allow_synthetic
-                    )
-            except (driver.Error, ValueError):
-                raise CatalogUnavailable("Local facility catalog unavailable") from None
-        finally:
-            self._slot.release()
+    def reader(self) -> AbstractContextManager[PostgisCatalog]:
+        raise NotImplementedError
 
     def get(self, catalog_id: str) -> CatalogPlace | None:
         with self.reader() as reader:
@@ -163,6 +128,48 @@ class LocalPostgisReader:
             return reader.recommendation_candidates(
                 interests, region=region, category=category, excluded_ids=excluded_ids, limit=limit
             )
+
+
+class LocalPostgisReader(PostgisReader):
+    def __init__(self, settings: LocalCatalogConnection) -> None:
+        if not re.fullmatch(r"tabi_catalog_api_[a-z0-9_]{1,40}", settings.username):
+            raise ValueError("A dedicated local reader login is required")
+        self.settings = settings
+        self._slot = BoundedSemaphore(2)
+
+    @contextmanager
+    def reader(self) -> Iterator[PostgisCatalog]:
+        if not self._slot.acquire(timeout=2):
+            raise CatalogUnavailable("Local catalog capacity exceeded")
+        try:
+            try:
+                driver = import_module("psycopg")
+            except ImportError:
+                raise CatalogUnavailable("Install the reviewed local database driver") from None
+            try:
+                with driver.connect(
+                    host=self.settings.host,
+                    hostaddr=self.settings.host,
+                    port=self.settings.port,
+                    dbname="postgres",
+                    user=self.settings.username,
+                    password=self.settings.password,
+                    sslmode="disable",
+                    connect_timeout=5,
+                    prepare_threshold=None,
+                ) as conn:
+                    conn.execute("set transaction read only")
+                    conn.execute("set local statement_timeout = '5s'")
+                    conn.execute("set local lock_timeout = '2s'")
+                    conn.execute("set local idle_in_transaction_session_timeout = '5s'")
+                    checked_catalog_role(conn, self.settings.username)
+                    yield PostgisCatalog(
+                        conn, self.settings.digest, allow_synthetic=self.settings.allow_synthetic
+                    )
+            except (driver.Error, ValueError):
+                raise CatalogUnavailable("Local facility catalog unavailable") from None
+        finally:
+            self._slot.release()
 
 
 def configured_local_catalog(app_env: str) -> CatalogReader | None:

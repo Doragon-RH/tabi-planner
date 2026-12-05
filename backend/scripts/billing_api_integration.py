@@ -2,8 +2,10 @@
 
 import os
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from time import monotonic, sleep
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
@@ -13,6 +15,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from app.main import create_app
+from app.services.billing.entitlements import PlanAccessDenied
 from app.services.billing.ledger import GrantEvent, append_verified_event
 from scripts.queue_integration import disposable_queue, expect, fixture
 
@@ -72,8 +75,8 @@ def exercise_ledger(
 
             try:
                 with (
-                    disposable_queue(db_url),
                     patch.dict(os.environ, {"LOCAL_BILLING_POSTGRES_URL": reader_url}),
+                    disposable_queue(db_url) as atomic_store,
                     TestClient(create_app()) as client,
                 ):
                     draft, request = fixture()
@@ -118,6 +121,50 @@ def exercise_ledger(
                             "tier": "paid",
                             "max_plans": 3,
                         }
+                        # Force the old API decision to race with a revocation. The
+                        # queue transaction must wait for the writer and then deny.
+                        paid = request.model_copy(update={"requested_plans": 2})
+                        revocation = replace(
+                            granted,
+                            event_id=uuid4(),
+                            revision=2,
+                            active=False,
+                            valid_from=None,
+                            valid_until=None,
+                        )
+                        with ThreadPoolExecutor(max_workers=1) as executor:
+                            with admin.transaction():
+                                admin.execute("set local role tabi_billing_writer")
+                                assert append_verified_event(admin, revocation)
+                                pending = executor.submit(
+                                    atomic_store.submit,
+                                    identity,
+                                    trip_id,
+                                    draft,
+                                    paid,
+                                    authorized_max_plans=3,
+                                )
+                                deadline = monotonic() + 1.5
+                                while monotonic() < deadline:
+                                    waiting = admin.execute(
+                                        "select exists(select 1 from pg_locks "
+                                        "where locktype='advisory' and classid=84109 "
+                                        "and objid=2 and not granted)"
+                                    ).fetchone()
+                                    if waiting == (True,):
+                                        break
+                                    sleep(0.02)
+                                else:
+                                    raise AssertionError("Paid submit did not wait for revocation")
+                            try:
+                                pending.result(timeout=5)
+                            except PlanAccessDenied:
+                                pass
+                            else:
+                                raise AssertionError("Stale paid authorization accepted")
+                        assert atomic_store.for_revision(identity, trip_id, 1) is None
+                        # Restore a newer active revision, then exercise the normal API.
+                        record(replace(granted, event_id=uuid4(), revision=3))
                         result = expect(
                             client.post(jobs, headers=headers, json=payload), 202, "paid submit"
                         ).json()
@@ -128,13 +175,13 @@ def exercise_ledger(
                             replace(
                                 granted,
                                 event_id=uuid4(),
-                                revision=3,
+                                revision=5,
                                 active=False,
                                 valid_from=None,
                                 valid_until=None,
                             )
                         )
-                        record(replace(granted, event_id=uuid4(), revision=2))
+                        record(replace(granted, event_id=uuid4(), revision=4))
                         expect(client.post(jobs, headers=headers, json=payload), 403, "revoked")
                         tier = expect(client.get(access, headers=headers), 200, "revoked tier")
                         assert tier.json() == {"tier": "free", "max_plans": 1}
@@ -160,4 +207,4 @@ def exercise_ledger(
                     admin.execute(sql.SQL("drop role {}").format(sql.Identifier(login)))
     except psycopg.Error:
         raise RuntimeError("Disposable billing integration database operation failed") from None
-    print("Real Auth, billing ledger, queue authorization and revocation checks passed")
+    print("Real Auth, billing ledger, atomic paid admission and revocation checks passed")

@@ -25,9 +25,7 @@ from scripts.catalog_postgis_integration import fixture
 
 
 @contextmanager
-def disposable_catalog(
-    db_url: str, raw: bytes, record_count: int
-) -> Iterator[tuple[Path, str]]:
+def disposable_catalog(db_url: str, raw: bytes, record_count: int) -> Iterator[tuple[Path, str]]:
     url = urlsplit(db_url)
     if (
         os.environ.get("GITHUB_ACTIONS") != "true"
@@ -136,14 +134,10 @@ def verify(db_url: str) -> None:
             response = client.get(route + "search", params={"q": "美術館"})
             assert response.status_code == 200
             assert len(response.json()["places"]) == 2
-            found = client.get(
-                route + "catalog", params={"catalog_id": "osm:node/1"}
-            )
+            found = client.get(route + "catalog", params={"catalog_id": "osm:node/1"})
             assert found.status_code == 200
             assert found.json()["dataset_version"] == version
-            result = client.post(
-                route + "meal-suggestions", json={"region": "架空地域"}
-            )
+            result = client.post(route + "meal-suggestions", json={"region": "架空地域"})
             assert result.status_code == 200
             suggestion = result.json()["suggestions"][0]["place"]
             assert suggestion["catalog_id"] == "osm:node/2"
