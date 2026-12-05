@@ -38,3 +38,17 @@ def test_static_network_expands_only_reachable_states_without_changing_paths() -
     assert network.sink in seen
     assert any(a.u == SOURCE and a.v == ("lunch", 1) for a in network.arcs)
     assert any(a.u[0] == "dinner" and a.v == network.sink for a in network.arcs)
+
+
+@pytest.mark.parametrize("timed", [False, True])
+def test_unreachable_activity_does_not_change_existing_network(timed: bool) -> None:
+    day = example()
+    # A real activity at an existing site, but with an opening window outside the day.
+    extra = replace(day.activities[1], id="closed", opens=0, closes=30, mandatory=False)
+    if timed:
+        day = replace(day, travel_minutes={}, travel_at=lambda *_: 5.0)
+    baseline = build_network(day)
+    expanded = build_network(replace(day, activities=(*day.activities, extra)))
+    assert expanded.arcs == baseline.arcs
+    assert expanded.sink == baseline.sink
+    assert expanded.durations["closed"] == baseline.durations[day.activities[1].id]
