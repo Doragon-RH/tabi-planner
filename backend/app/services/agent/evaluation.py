@@ -10,13 +10,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.domain.planning import Category
-from app.services.agent.preference_gate import narrowed_candidates
 from app.services.agent.recommendations import (
     ChatRequest,
     OllamaRecommender,
     RecommendationUnavailable,
     SelectionMode,
     chat_request,
+    inference_candidates,
     model_keys,
     selection_keys,
 )
@@ -87,6 +87,8 @@ class Trial:
     case: str
     repeat: int
     shortlisted: int
+    model_candidates: int
+    model_relevant_available: int
     relevant_available: int
     relevant_total: int
     returned: int
@@ -125,11 +127,7 @@ def evaluate_case(
         excluded_ids=case.excluded,
     )
     shortlist = {place.catalog_id for place in candidates}
-    model_candidates = (
-        narrowed_candidates(case.interests, candidates)
-        if selection_mode in {"guarded_short_code", "guarded_flat"}
-        else candidates
-    )
+    model_candidates = inference_candidates(case.interests, candidates, selection_mode)
     keys = selection_keys(model_candidates, selection_mode)
     raw_unknown = raw_duplicates = calls = 0
 
@@ -168,6 +166,8 @@ def evaluate_case(
         case=case.name,
         repeat=repeat,
         shortlisted=len(shortlist),
+        model_candidates=len(keys),
+        model_relevant_available=len({p.catalog_id for p in model_candidates} & case.relevant),
         relevant_available=len(shortlist & case.relevant),
         relevant_total=len(case.relevant),
         returned=len(returned),

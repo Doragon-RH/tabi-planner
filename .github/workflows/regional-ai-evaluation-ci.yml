@@ -5,6 +5,9 @@ on:
   pull_request:
     branches: [develop]
     paths:
+      - "backend/app/services/agent/recommendations.py"
+      - "backend/app/services/agent/preference_gate.py"
+      - "backend/app/services/agent/evaluation.py"
       - ".github/workflows/regional-ai-evaluation-ci.yml"
       - "backend/scripts/regional_ai_evaluation.py"
 
