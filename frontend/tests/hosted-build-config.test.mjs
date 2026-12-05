@@ -30,3 +30,8 @@ test("hosted build rejects unsafe configuration without revealing values", () =>
     return true;
   });
 });
+
+test("account enrollment requires a separate build review", () => {
+  assert.throws(() => checkHostedBuild({ ...fixture, NEXT_PUBLIC_ACCOUNT_ENROLLMENT: "1" }), /email review/);
+  assert.equal(checkHostedBuild({ ...fixture, NEXT_PUBLIC_ACCOUNT_ENROLLMENT: "1", TABI_AUTH_EMAIL_REVIEWED: "1" }), "preview");
+});

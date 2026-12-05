@@ -30,5 +30,8 @@ export function checkHostedBuild(env) {
     throw new Error("Optimization flags must match the build environment");
   }
   flag(mode === "preview" ? "NEXT_PUBLIC_PREVIEW_OPTIMIZATION" : "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION");
+  if (flag("NEXT_PUBLIC_ACCOUNT_ENROLLMENT") === "1" && env.TABI_AUTH_EMAIL_REVIEWED !== "1") {
+    throw new Error("Account enrollment requires email review");
+  }
   return mode;
 }
