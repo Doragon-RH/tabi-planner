@@ -6,7 +6,7 @@ from time import monotonic
 from typing import Literal
 
 from app.services.optimization.time_cell import Activity, DayInput, build_network
-from app.services.optimization.time_cell_gurobi import solve_day
+from app.services.optimization.time_cell_gurobi import solve_day, solve_days
 
 
 @dataclass(frozen=True)
@@ -61,9 +61,6 @@ def benchmark() -> list[Sample]:
             elapsed = (monotonic() - start) * 1000
             if not graph.arcs:
                 raise AssertionError("Synthetic graph unexpectedly has no path")
-            if size > 5:
-                samples.append(Sample(f"{mode}-{size}", mode, size + 2, len(graph.arcs), elapsed))
-                continue
             started = monotonic()
             result = solve_day(day, time_limit=10, mip_gap=0)
             duration = (monotonic() - started) * 1000
@@ -92,7 +89,53 @@ def benchmark() -> list[Sample]:
                     result.gap,
                 )
             )
+    for mode in modes:
+        samples.append(benchmark_two_days(mode))
     return samples
+
+
+def benchmark_two_days(mode: Literal["static", "scheduled"]) -> Sample:
+    first = fixture(20, mode)
+    second_activities = tuple(
+        replace(a, id=f"day2-{a.id}", site=f"day2-{a.site}") if a.kind in {"lunch", "dinner"} else a
+        for a in first.activities
+    )
+    second_sites = {a.site for a in second_activities} | {"depot"}
+    second_travel = {(a, b): 5.0 for a in second_sites for b in second_sites if a != b}
+    second = replace(
+        first,
+        activities=second_activities,
+        travel_minutes=second_travel if mode == "static" else {},
+    )
+    days = (first, second)
+    started = monotonic()
+    networks = [build_network(day, deadline=started + 5) for day in days]
+    elapsed = (monotonic() - started) * 1000
+    started = monotonic()
+    result = solve_days(days, time_limit=10, mip_gap=0)
+    duration = (monotonic() - started) * 1000
+    assert result.status == "feasible", result.detail
+    assert len(result.days) == 2
+    sights = set()
+    for day in result.days:
+        assert len(day.visits) == 3
+        sights.add(day.visits[1].activity_id)
+        assert day.travel_minutes == 60
+    # The highest-score site can be used only once across both days.
+    assert sights == {"sight-18", "sight-19"}
+    assert result.objective is not None and abs(result.objective - 37.2) < 1e-7
+    assert result.gap is not None and result.gap <= 1e-7
+    return Sample(
+        f"{mode}-two-days-20",
+        mode,
+        sum(len(day.activities) for day in days),
+        sum(len(network.arcs) for network in networks),
+        elapsed,
+        duration,
+        result.status,
+        result.objective,
+        result.gap,
+    )
 
 
 if __name__ == "__main__":
