@@ -37,3 +37,12 @@ jobs:
           set -e
           test "$missing_status" = 1
           test "$local_status" = 1
+
+      - name: Health check fails closed before the worker starts
+        run: |
+          set +e
+          docker run --rm --network none tabi-worker-ci --check-health
+          health_status=$?
+          set -e
+          test "$health_status" = 1
+          docker run --rm --network none --entrypoint python tabi-worker-ci -c 'from app.services.optimization.worker_health import HEALTH_PATH, write_health, check_health; write_health(HEALTH_PATH, "poll_completed"); assert check_health(HEALTH_PATH, require_ready=True); write_health(HEALTH_PATH, "queue_unavailable"); assert check_health(HEALTH_PATH); assert not check_health(HEALTH_PATH, require_ready=True)'

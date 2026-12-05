@@ -3,7 +3,7 @@
 import logging
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from multiprocessing import get_context
 from pathlib import Path
@@ -173,7 +173,12 @@ def process_one(store: WorkerQueue, *, stop: Event | None = None) -> bool:
     return True
 
 
-def run_worker(store: WorkerQueue, *, stop: Event | None = None) -> None:
+def run_worker(
+    store: WorkerQueue,
+    *,
+    stop: Event | None = None,
+    report: Callable[[str], None] | None = None,
+) -> None:
     """Recover polling after a queue outage without replaying an ambiguous claim or finish."""
     delay = 1
     unavailable = False
@@ -184,7 +189,12 @@ def run_worker(store: WorkerQueue, *, stop: Event | None = None) -> None:
         else:
             stop.wait(seconds)
 
+    def progress(state: str) -> None:
+        if report is not None:
+            report(state)
+
     while stop is None or not stop.is_set():
+        progress("polling")
         try:
             processed = process_one(store) if stop is None else process_one(store, stop=stop)
         except (QueueUnavailable, sqlite3.OperationalError, JobConflict):
@@ -192,6 +202,7 @@ def run_worker(store: WorkerQueue, *, stop: Event | None = None) -> None:
             # requeue that job; normal lease expiry handles abandoned claims.
             logger.warning("Optimization queue unavailable; retrying in %d seconds", delay)
             unavailable = True
+            progress("queue_unavailable")
             wait(delay)
             delay = min(delay * 2, MAX_POLL_BACKOFF)
             continue
@@ -199,8 +210,10 @@ def run_worker(store: WorkerQueue, *, stop: Event | None = None) -> None:
             logger.info("Optimization queue polling recovered")
             unavailable = False
         delay = 1
+        progress("poll_completed")
         if not processed:
             wait(1)
+    progress("stopping")
 
 
 @contextmanager

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from app.services.optimization.hosted_queue import HostedQueueConnection, hosted_postgres_store
 from app.services.optimization.local_worker import run_worker, shutdown_event
+from app.services.optimization.worker_health import HEALTH_PATH, check_health, write_health
 
 GUROBI_VERSION = "14.0.0"
 PSYCOPG_VERSION = "3.3.4"
@@ -120,7 +121,14 @@ def main() -> None:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--check-config", action="store_true")
     action.add_argument("--run", action="store_true")
+    action.add_argument("--check-health", action="store_true")
+    action.add_argument("--check-ready", action="store_true")
     args = parser.parse_args()
+    if args.check_health or args.check_ready:
+        if not check_health(HEALTH_PATH, require_ready=args.check_ready):
+            raise SystemExit("Worker health check failed")
+        print("Worker health check passed")
+        return
     try:
         settings = HostedWorkerSettings.from_environment(os.environ)
         check_dependencies()
@@ -134,7 +142,10 @@ def main() -> None:
         raise SystemExit(str(exc)) from None
     logging.basicConfig(level=logging.INFO)
     with shutdown_event() as stop:
-        run_worker(store, stop=stop)
+        try:
+            run_worker(store, stop=stop, report=lambda state: write_health(HEALTH_PATH, state))
+        finally:
+            write_health(HEALTH_PATH, "stopping")
 
 
 if __name__ == "__main__":
