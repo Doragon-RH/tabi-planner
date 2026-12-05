@@ -25,7 +25,9 @@ from scripts.catalog_postgis_integration import fixture
 
 
 @contextmanager
-def disposable_catalog(db_url: str, raw: bytes, record_count: int) -> Iterator[tuple[Path, str]]:
+def disposable_catalog(
+    db_url: str, raw: bytes, record_count: int, *, synthetic: bool = True
+) -> Iterator[tuple[Path, str]]:
     url = urlsplit(db_url)
     if (
         os.environ.get("GITHUB_ACTIONS") != "true"
@@ -87,10 +89,10 @@ def disposable_catalog(db_url: str, raw: bytes, record_count: int) -> Iterator[t
                             "LOCAL_PLACE_POSTGRES_IMPORT_URL": urls[0],
                             "LOCAL_PLACE_POSTGRES_URL": urls[1],
                             "LOCAL_PLACE_POSTGRES_SHA256": digest,
-                            "LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "1",
+                            "LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "1" if synthetic else "0",
                         },
                     ):
-                        assert import_file(path, digest, synthetic=True) == (digest, record_count)
+                        assert import_file(path, digest, synthetic=synthetic) == (digest, record_count)
                         imported_digest = digest
                         yield path, digest
             finally:

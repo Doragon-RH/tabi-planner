@@ -26,8 +26,14 @@ def check(response: httpx.Response, status: int | tuple[int, ...], label: str) -
 
 
 def main() -> None:
-    if len(sys.argv) not in {2, 3} or (len(sys.argv) == 3 and sys.argv[2] != "--solver-fixture"):
-        raise SystemExit("Pass a local Supabase status JSON file [--solver-fixture]")
+    if not (
+        len(sys.argv) == 2
+        or (len(sys.argv) == 3 and sys.argv[2] == "--solver-fixture")
+        or (len(sys.argv) == 4 and sys.argv[2] == "--regional-solver")
+    ):
+        raise SystemExit(
+            "Pass a local Supabase status JSON file [--solver-fixture | --regional-solver DIR]"
+        )
     status = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     env = status.get("env", status)
     url = env["API_URL"].rstrip("/")
@@ -137,6 +143,10 @@ def main() -> None:
 
                 exercise_solver(env["DB_URL"], h1, one["id"])
                 exercise_paid_comparison(env["DB_URL"], h2, h1, two["id"], one["id"])
+            if len(sys.argv) == 4:
+                from scripts.regional_solver import exercise_regional_solver
+
+                exercise_regional_solver(env["DB_URL"], h1, one["id"], Path(sys.argv[3]))
 
             logout = http.post("/auth/v1/logout?scope=local", headers={"apikey": publishable, **h1})
             check(logout, (200, 204), "logout")
