@@ -118,3 +118,8 @@ uv run --no-sync python -m app.services.places.local_import --catalog /path/cata
 ```
 
 独立確認済みdigestの一致、容量、出典/版/ライセンスを接続前に検査し、専用ロールへの切替と単一トランザクションで取り込む。版の重複や失敗は変更をロールバックする。合成は明示的な --synthetic-fixture のみ。これは公開承認や実在確認ではない。CLIはschemaを作成せず、外部接続・本番/previewの実行も拒否する。開発CIではマイグレーション適用済みの使い捨てローカルDBに一時ログインを作成し、実取込、重複拒否、別DB接続のFastAPI、合成拒否を検証し、作成分だけ削除する。実環境へのマイグレーション適用・接続設定は未変更。
+
+
+## 検証環境のPostGIS読み取り（明示opt-in）
+
+既存の公開用ファイル経路を維持し、別の設定として明示APP_ENV=previewかつHOSTED_PLACE_POSTGRES_ENABLED=1のみ、マイグレーション適用済みDBの読み取りを有効化する。HOSTED_PLACE_CATALOG_REVIEWED=1、独立レビュー済みのHOSTED_PLACE_POSTGRES_SHA256、専用tabi_catalog_api_ログインのHOSTED_PLACE_POSTGRES_URL、SUPABASE_URLと同一プロジェクト、絶対パスのHOSTED_PLACE_POSTGRES_CA_FILEが必須。TLS verify-full、read-only transaction、SET LOCAL ROLE、時間/接続数制限。直接接続またはsession poolerのみ。合成版の許可、ローカル設定、ファイル版との混在、productionでの有効化は拒否する。DBから返すレコードについても既存のレビュー可能な出典・ID・ライセンス条件を再検査する。これはデータが実在することや商用利用を独立して承認するものではなく、実DBのTLS/接続設定・承認済みデータの取込・実環境確認は運用準備で行う。既存のpsycopgを含むAPIイメージを使用し、クラウドDBの変更・デプロイはしない。

@@ -13,6 +13,7 @@ from app.services.billing.runtime_grants import configured_grant_source
 from app.services.optimization.hosted_api import configured_hosted_api_jobs
 from app.services.optimization.runtime_queue import configured_optimization_jobs
 from app.services.places.catalog_reader import CatalogUnavailable
+from app.services.places.hosted_catalog import configured_hosted_catalog
 from app.services.places.runtime_catalog import configured_local_catalog
 
 
@@ -41,11 +42,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(planning_router)
+    catalog = configured_hosted_catalog(config.app_env) or configured_local_catalog(config.app_env)
     application.include_router(
         create_places_router(
-            configured_local_catalog(config.app_env),
+            catalog,
             enable_recommendations=config.app_env == "local",
-            require_reviewed_catalog=config.app_env != "local",
+            require_reviewed_catalog=config.app_env != "local" and catalog is None,
         )
     )
     hosted_jobs = configured_hosted_api_jobs(config.app_env)
