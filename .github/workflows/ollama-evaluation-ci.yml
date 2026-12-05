@@ -59,12 +59,12 @@ jobs:
         run: |
           set +e
           uv run --locked python -m app.services.agent.evaluation --model "$MODEL" \
-            --repeat 1 --timeout 60 --selection-mode guarded_short_code > "$RUNNER_TEMP/model-report.json"
+            --repeat 1 --timeout 60 --selection-mode guarded_flat > "$RUNNER_TEMP/model-report.json"
           status=$?
           set -e
           cat "$RUNNER_TEMP/model-report.json"
           test "$status" -le 1
-          python -c 'import json,sys; d=json.load(open(sys.argv[1])); s=d["summary"]; assert d["dataset"]=="synthetic-ja-v1" and d["selection_mode"]=="guarded_short_code" and s["cases"]==8 and s["model_case_count"]>0; assert s["status_counts"].get("inference_unavailable",0)<s["model_case_count"], "No usable inference"; print("Quality gate:", "pass" if s["status_counts"].get("pass")==s["cases"] else "not passed (evaluation completed, model not approved)")' "$RUNNER_TEMP/model-report.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); s=d["summary"]; assert d["dataset"]=="synthetic-ja-v1" and d["selection_mode"]=="guarded_flat" and s["cases"]==8 and s["model_case_count"]>0; assert s["status_counts"].get("inference_unavailable",0)<s["model_case_count"], "No usable inference"; print("Quality gate:", "pass" if s["status_counts"].get("pass")==s["cases"] else "not passed (evaluation completed, model not approved)")' "$RUNNER_TEMP/model-report.json"
       - name: Cleanup
         if: always()
         run: |
