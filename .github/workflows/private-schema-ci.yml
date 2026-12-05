@@ -1,0 +1,56 @@
+name: Private Schema Migration Development CI
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "supabase/**"
+      - ".github/workflows/private-schema-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - name: Check tracked migration files
+        run: |
+          supabase --version
+          test -f supabase/migrations/20261205012333_facility_catalog.sql
+          test -f supabase/migrations/20261205012334_billing_ledger.sql
+          sha256sum supabase/migrations/20261205012333_facility_catalog.sql supabase/migrations/20261205012334_billing_ledger.sql
+      - name: Apply to fresh disposable local database
+        run: |
+          supabase db start --help
+          supabase db start
+      - name: Inspect private schemas
+        run: |
+          supabase db lint --schema tabi_catalog --level error
+          supabase db lint --schema tabi_billing --level error
+          supabase db advisors
+          supabase migration list
+      - name: Verify that all four tables are private and have RLS
+        run: |
+          docker exec -i supabase_db_tabi-planner psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname IN ('tabi_catalog','tabi_billing') AND c.relkind='r' AND c.relrowsecurity) <> 4 THEN
+              RAISE EXCEPTION 'Private tables missing or RLS disabled';
+            END IF;
+            IF EXISTS (SELECT 1 FROM pg_namespace n CROSS JOIN (VALUES ('anon'),('authenticated'),('service_role')) roles(role_name)
+              WHERE n.nspname IN ('tabi_catalog','tabi_billing') AND has_schema_privilege(roles.role_name,n.oid,'USAGE')) THEN
+              RAISE EXCEPTION 'Data API role has private schema access';
+            END IF;
+          END $$;
+          SQL
+      - name: Stop disposable stack
+        if: always()
+        run: supabase stop

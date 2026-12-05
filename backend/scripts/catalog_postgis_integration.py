@@ -1,4 +1,4 @@
-"""Run the catalog schema draft only against a disposable local Supabase database."""
+"""Exercise the migrated catalog in a rolled-back disposable local transaction."""
 
 import json
 import sys
@@ -61,11 +61,9 @@ def verify(db_url: str) -> None:
         sslmode="disable",
         connect_timeout=5,
     ) as conn:
-        # Everything including the draft DDL is rolled back.
+        # Roll back only fixture data and temporary membership; keep the migrated schema.
         try:
             conn.execute("set local statement_timeout = '30s'")
-            ddl = Path("../supabase/schema-drafts/catalog.sql").read_text(encoding="utf-8")
-            conn.execute(ddl)
             # PostgreSQL 17 gives creators ADMIN, not automatically SET membership.
             conn.execute("grant tabi_catalog_importer to postgres with set true")
             conn.execute("grant tabi_catalog_reader to postgres with set true")

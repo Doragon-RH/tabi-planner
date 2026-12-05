@@ -1,4 +1,4 @@
-"""Exercise billing ledger draft in disposable local PostgreSQL; no payment provider."""
+"""Exercise the migrated billing ledger in a disposable transaction; no payment provider."""
 
 import json
 import sys
@@ -46,8 +46,6 @@ def verify(db_url: str) -> None:
     ) as conn:
         try:
             conn.execute("set local statement_timeout = '30s'")
-            ddl = Path("../supabase/schema-drafts/billing.sql").read_text(encoding="utf-8")
-            conn.execute(ddl)
             conn.execute("grant tabi_billing_writer to postgres with set true")
             conn.execute("grant tabi_billing_reader to postgres with set true")
             conn.execute("set local role tabi_billing_writer")

@@ -7,7 +7,7 @@ on:
       - "backend/app/services/billing/**"
       - "backend/scripts/billing_ledger_integration.py"
       - "backend/tests/test_billing_ledger.py"
-      - "supabase/schema-drafts/billing.sql"
+      - "supabase/migrations/**"
       - "backend/uv.lock"
       - "backend/pyproject.toml"
       - ".github/workflows/billing-ledger-ci.yml"
@@ -41,7 +41,7 @@ jobs:
           umask 077
           supabase start --output-format json > "$RUNNER_TEMP/billing-start.json"
           supabase status -o json > "$RUNNER_TEMP/billing-env.json"
-      - name: Test draft schema in rolled-back transaction
+      - name: Test migrated schema in rolled-back transaction
         working-directory: backend
         run: uv run --no-sync python -m scripts.billing_ledger_integration "$RUNNER_TEMP/billing-env.json"
       - name: Cleanup

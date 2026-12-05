@@ -98,23 +98,23 @@ Regional PBF Verificationは明示実行または同一リポジトリのdevelop
 preview / production では `PLACE_CATALOG_PATH` と別管理のレビュー済み `PLACE_CATALOG_SHA256` をアプリ作成時に固定する。ファイル全体のSHA-256、サイズ、レコード上限、重複ID、出典・地域、既知の合成データの印を検査し、失敗時は検索・施設参照・食事候補・営業時間取得を503にする。既存OSM/Overtureの初期対応ライセンス表記だけを許容する。ライセンス表記やハッシュは提供元・実在・商用許諾の独立確認を代替しない。運用者が原本・加工・帰属・実際の検索検証をレビューしたdigestだけを環境に指定する。検証済みの不変スナップショットはプロセス内で再利用し、更新は新digestを設定して再起動する。localでは従来どおり合成試験とファイル再読込を許可する。本番データ、公開URL、PostGIS、運用設定は未変更。
 
 
-## PostGISへの段階的移行（開発専用draft）
+## PostGISへの段階的移行
 
-施設をsource・dataset_version・licenseごとの不変スナップショットとして別管理する。元JSONのSHA-256を版IDとして保持し、重複ID・混在ライセンス・上限超過を拒否する。PostGISのgeography(point,4326)とGiST索引を利用し、正規化済み名称・地域・カテゴリ検索、個別ID参照、半径内の直線距離（メートル）検索を試験する。名前検索は既存ファイル版との一致を確認する。距離は道路距離ではない。読み取り専用ロールとインポート専用ロール、非公開スキーマ・RLS・Data APIロール拒否を検証する。SQLはschema-drafts/catalog.sql、正式マイグレーションではない。実CIでは使い捨てローカルDBでトランザクションをロールバックする。合成データは明示的な試験モードでのみ検索できる。既存公開環境の承認済みファイル経路は変更しない。全国向け性能、実地域のDB取り込み、CLI生成の正式migration、advisors、API接続・クラウド運用は後続。参考: https://supabase.com/docs/guides/database/extensions/postgis
+施設をsource・dataset_version・licenseごとの不変スナップショットとして別管理する。元JSONのSHA-256を版IDとして保持し、重複ID・混在ライセンス・上限超過を拒否する。PostGISのgeography(point,4326)とGiST索引を利用し、正規化済み名称・地域・カテゴリ検索、個別ID参照、半径内の直線距離（メートル）検索を試験する。名前検索は既存ファイル版との一致を確認する。距離は道路距離ではない。読み取り専用ロールとインポート専用ロール、非公開スキーマ・RLS・Data APIロール拒否を検証する。正式SQLは `supabase/migrations/20261205012333_facility_catalog.sql`。旧schema-drafts/catalog.sqlは履歴として保持する。実CIでは使い捨てローカルDBで試験データのトランザクションのみロールバックする。合成データは明示的な試験モードでのみ検索できる。既存公開環境の承認済みファイル経路は変更しない。実地域1,170件の格納・検索、ローカルAPI接続は検証済み。全国向け性能とクラウド運用は後続。参考: https://supabase.com/docs/guides/database/extensions/postgis
 
 
 ## ローカルPostGIS検索API接続
 
-ファイルとDBを共通のCatalogReader境界に揃え、既存検索・施設参照・宿泊・食事・営業時間・推薦候補抽出にDB実装を接続する。名称検索はDB側、食事・推薦は地域/カテゴリをSQLで絞ってから従来のランキングを再利用する（最大20,000件の地域版を前提。全国規模には未対応）。DBの版digestをアプリ生成時に固定し、エラー時は空検索にせず503を返す。APP_ENV=localを明示し、LOCAL_PLACE_POSTGRES_URLにloopback上の専用tabi_catalog_api_ログイン、LOCAL_PLACE_POSTGRES_SHA256に取り込み済み版を指定する。合成版はLOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC=1を明示したlocalだけ。PLACE_CATALOG_PATHとの同時指定、管理者/取込ロール、外部ホストを拒否する。読み取り専用transaction・実ログイン権限・SET LOCAL ROLE・接続/statement/lock timeout・プロセス同時2接続で実行する。driverは既存のレビュー済み開発依存を別途導入する。実DBの読取role上でAPIレスポンスと従来ランキングの一致をCI検証し、接続境界は模擬driverで拒否/例外秘匿を試験する。実ログインによる独立接続・実地域DB取り込み・正式migration・preview/productionのDB利用は未実施。公開環境の承認済みファイルは変えない。
+ファイルとDBを共通のCatalogReader境界に揃え、既存検索・施設参照・宿泊・食事・営業時間・推薦候補抽出にDB実装を接続する。名称検索はDB側、食事・推薦は地域/カテゴリをSQLで絞ってから従来のランキングを再利用する（最大20,000件の地域版を前提。全国規模には未対応）。DBの版digestをアプリ生成時に固定し、エラー時は空検索にせず503を返す。APP_ENV=localを明示し、LOCAL_PLACE_POSTGRES_URLにloopback上の専用tabi_catalog_api_ログイン、LOCAL_PLACE_POSTGRES_SHA256に取り込み済み版を指定する。合成版はLOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC=1を明示したlocalだけ。PLACE_CATALOG_PATHとの同時指定、管理者/取込ロール、外部ホストを拒否する。読み取り専用transaction・実ログイン権限・SET LOCAL ROLE・接続/statement/lock timeout・プロセス同時2接続で実行する。driverは既存のレビュー済み開発依存を別途導入する。実DBの読取role上でAPIレスポンスと従来ランキングの一致をCI検証し、接続境界は模擬driverで拒否/例外秘匿を試験する。独立ログインと実地域DB取り込みはローカルで検証済み。preview/productionのDB利用は未実施。公開環境の承認済みファイルは変えない。
 
 
 ## 専用取込ログインからのローカル施設インポート
 
-既に開発用schema draftが適用され、専用のNOINHERIT・非特権tabi_catalog_import_ログインにtabi_catalog_importerへのSET権限、別のtabi_catalog_api_ログインにtabi_catalog_readerへのSET権限を用意したローカルDBだけで使用する。管理者/取込ログインを検索APIに使用しない。秘密付き接続URLは環境変数から渡し、Gitへ記録しない。
+正式マイグレーションがローカルで適用され、専用のNOINHERIT・非特権tabi_catalog_import_ログインにtabi_catalog_importerへのSET権限、別のtabi_catalog_api_ログインにtabi_catalog_readerへのSET権限を用意したローカルDBだけで使用する。管理者/取込ログインを検索APIに使用しない。秘密付き接続URLは環境変数から渡し、Gitへ記録しない。
 
 ```sh
 # backend ディレクトリ。APP_ENV=localとLOCAL_PLACE_POSTGRES_IMPORT_URLを安全に設定済みとする。
 uv run --no-sync python -m app.services.places.local_import --catalog /path/catalog.json --sha256 <reviewed-sha256>
 ```
 
-独立確認済みdigestの一致、容量、出典/版/ライセンスを接続前に検査し、専用ロールへの切替と単一トランザクションで取り込む。版の重複や失敗は変更をロールバックする。合成は明示的な --synthetic-fixture のみ。これは公開承認や実在確認ではない。CLIはschemaを作成せず、外部接続・本番/previewの実行も拒否する。開発CIでは使い捨てローカルDBに一時ログインとdraftを作成し、実取込、重複拒否、別DB接続のFastAPI、合成拒否を検証し、作成分だけ削除する。実環境の正式migration・接続設定は未変更。
+独立確認済みdigestの一致、容量、出典/版/ライセンスを接続前に検査し、専用ロールへの切替と単一トランザクションで取り込む。版の重複や失敗は変更をロールバックする。合成は明示的な --synthetic-fixture のみ。これは公開承認や実在確認ではない。CLIはschemaを作成せず、外部接続・本番/previewの実行も拒否する。開発CIではマイグレーション適用済みの使い捨てローカルDBに一時ログインを作成し、実取込、重複拒否、別DB接続のFastAPI、合成拒否を検証し、作成分だけ削除する。実環境へのマイグレーション適用・接続設定は未変更。

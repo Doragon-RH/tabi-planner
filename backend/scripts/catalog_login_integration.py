@@ -55,12 +55,9 @@ def verify(db_url: str) -> None:
             sslmode="disable",
             connect_timeout=5,
         ) as admin:
-            # CREATE fails if the schema already exists; nothing pre-existing is removed.
+            # The migration owns the schema; only create disposable login roles.
             with admin.transaction():
                 admin.execute("set local statement_timeout = '30s'")
-                admin.execute(
-                    Path("../supabase/schema-drafts/catalog.sql").read_text(encoding="utf-8")
-                )
                 for name, password, role in zip(login_names, passwords, roles, strict=True):
                     admin.execute(
                         sql.SQL(
@@ -72,10 +69,12 @@ def verify(db_url: str) -> None:
                             sql.Identifier(role), sql.Identifier(name)
                         )
                     )
+            imported_digest: str | None = None
+            version = "synthetic-independent-" + uuid4().hex
             try:
                 with TemporaryDirectory(prefix="tabi-catalog-ci-") as temp:
                     path = Path(temp) / "fixture.json"
-                    raw = fixture("synthetic-independent-login")
+                    raw = fixture(version)
                     path.write_bytes(raw)
                     digest = hashlib.sha256(raw).hexdigest()
                     with patch.dict(
@@ -94,6 +93,7 @@ def verify(db_url: str) -> None:
                         },
                     ):
                         assert import_file(path, digest, synthetic=True) == (digest, 5)
+                        imported_digest = digest
                         try:
                             import_file(path, digest, synthetic=True)
                         except CatalogUnavailable:
@@ -109,7 +109,7 @@ def verify(db_url: str) -> None:
                                 route + "catalog", params={"catalog_id": "osm:node/1"}
                             )
                             assert found.status_code == 200
-                            assert found.json()["dataset_version"] == "synthetic-independent-login"
+                            assert found.json()["dataset_version"] == version
                             result = client.post(
                                 route + "meal-suggestions", json={"region": "架空地域"}
                             )
@@ -123,12 +123,14 @@ def verify(db_url: str) -> None:
             finally:
                 with admin.transaction():
                     admin.execute("set local statement_timeout = '30s'")
-                    admin.execute("drop schema tabi_catalog cascade")
-                    admin.execute(
-                        "revoke usage on schema extensions from "
-                        "tabi_catalog_reader, tabi_catalog_importer"
-                    )
-                    for name in (*login_names, *roles):
+                    if imported_digest is not None:
+                        admin.execute(
+                            "delete from tabi_catalog.places where digest=%s", (imported_digest,)
+                        )
+                        admin.execute(
+                            "delete from tabi_catalog.snapshots where digest=%s", (imported_digest,)
+                        )
+                    for name in login_names:
                         admin.execute(sql.SQL("drop role {}").format(sql.Identifier(name)))
     except psycopg.Error:
         raise RuntimeError("Disposable catalog login setup or cleanup failed") from None
