@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import warnings
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,46 @@ def verify(raw: bytes) -> dict[str, Any]:
         license_name=LICENSE,
         region=REGION,
         approved_overture_sources=approved,
+    )
+    # Aggregate only provenance labels, not facility names, coordinates or IDs.
+    provenance: Counter[tuple[str, str, str]] = Counter()
+    for feature in document.get("features", []):
+        if not isinstance(feature, dict):
+            continue
+        properties = feature.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        sources = properties.get("sources")
+        if not isinstance(sources, list):
+            continue
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            dataset = source.get("dataset")
+            license_label = source.get("license")
+            pointer = source.get("property")
+            if not isinstance(dataset, str) or len(dataset) > 120:
+                dataset = "<invalid>"
+            if license_label is None:
+                license_label = "<null>"
+            elif not isinstance(license_label, str) or len(license_label) > 120:
+                license_label = "<invalid>"
+            scope = "root" if pointer == "" else ("field" if isinstance(pointer, str) else "invalid")
+            provenance[(dataset, license_label, scope)] += 1
+    print(
+        json.dumps(
+            {
+                "input_features": len(document.get("features", [])),
+                "accepted": len(records),
+                "rejected": rejected,
+                "provenance": [
+                    {"dataset": dataset, "license": label, "scope": scope, "count": count}
+                    for (dataset, label, scope), count in provenance.most_common(30)
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        flush=True,
     )
     validate_reviewed_records(records)
     catalog = PlaceCatalog(records)
