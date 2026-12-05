@@ -21,14 +21,15 @@ WEST, SOUTH, EAST, NORTH = 139.77, 35.71, 139.78, 35.72
 MAX_ROWS = 5000
 MAX_BYTES = 10_000_000
 
-# Only the Meta dataset is selected for this initial evaluation, based on the
-# published attribution page. Missing source-level license is explicitly reviewed.
+# Select Meta and Overture's own contributions under the same reviewed license.
+# Other providers remain excluded; missing Meta license is explicitly reviewed.
 POLICY = {
     "dataset_version": RELEASE,
     "reviewed_license": LICENSE,
     "sources": [
         {"dataset": "meta", "license": None},
         {"dataset": "meta", "license": LICENSE},
+        {"dataset": "Overture", "license": LICENSE},
     ],
 }
 
@@ -109,7 +110,10 @@ def verify(raw: bytes) -> dict[str, Any]:
                 license_label = "<null>"
             elif not isinstance(license_label, str) or len(license_label) > 120:
                 license_label = "<invalid>"
-            scope = "root" if pointer == "" else ("field" if isinstance(pointer, str) else "invalid")
+            if pointer == "":
+                scope = "root"
+            else:
+                scope = "field" if isinstance(pointer, str) else "invalid"
             provenance[(dataset, license_label, scope)] += 1
     print(
         json.dumps(
