@@ -40,5 +40,9 @@ test("travel date extension preserves existing day conditions", async ({ page })
   await expect(page.getByLabel("活動開始", { exact: true })).toHaveCount(3);
   await expect(page.getByLabel("活動開始", { exact: true }).first()).toHaveValue("10:30");
   await expect(page.getByLabel("移動時間の上限（分）").first()).toHaveValue("90");
-  await expect(page.getByText("認証・保存サービスは未設定です。", { exact: false })).toBeVisible();
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+    await expect(page.getByRole("button", { name: "ログイン", exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByText("認証・保存サービスは未設定です。", { exact: false })).toBeVisible();
+  }
 });
