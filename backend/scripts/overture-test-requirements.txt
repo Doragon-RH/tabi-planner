@@ -1,0 +1,1 @@
+duckdb==1.4.4 --hash=sha256:b297eff642503fd435a9de5a9cb7db4eccb6f61d61a55b30d2636023f149855f
