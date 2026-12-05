@@ -8,7 +8,8 @@
       "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
       "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0",
       "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0",
-      "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION": "0"
+      "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION": "0",
+      "NEXT_PUBLIC_ACCOUNT_ENROLLMENT": "0"
     },
     "backend": {
       "origin": "https://api-preview.example.test",
@@ -19,7 +20,8 @@
       "HOSTED_QUEUE_API_ENABLED": "0",
       "HOSTED_PRODUCTION_RELEASE_REVIEWED": "0",
       "HOSTED_SOLVER_LICENSE_REVIEWED": "0"
-    }
+    },
+    "auth_email_reviewed": false
   },
   "production": {
     "frontend": {
@@ -30,7 +32,8 @@
       "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
       "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0",
       "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0",
-      "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION": "0"
+      "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION": "0",
+      "NEXT_PUBLIC_ACCOUNT_ENROLLMENT": "0"
     },
     "backend": {
       "origin": "https://api-production.example.test",
@@ -41,6 +44,7 @@
       "HOSTED_QUEUE_API_ENABLED": "0",
       "HOSTED_PRODUCTION_RELEASE_REVIEWED": "0",
       "HOSTED_SOLVER_LICENSE_REVIEWED": "0"
-    }
+    },
+    "auth_email_reviewed": false
   }
 }

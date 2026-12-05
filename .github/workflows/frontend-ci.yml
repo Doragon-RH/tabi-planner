@@ -62,6 +62,7 @@ jobs:
     env:
       NEXT_PUBLIC_LOCAL_OPTIMIZATION: "0"
       NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: "0"
+      NEXT_PUBLIC_ACCOUNT_ENROLLMENT: "1"
       NEXT_PUBLIC_PREVIEW_OPTIMIZATION: "1"
       NEXT_PUBLIC_API_BASE_URL: "https://api.fixture.example"
       NEXT_PUBLIC_SUPABASE_URL: "https://auth.fixture.example"
@@ -78,7 +79,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test e2e/optimization.spec.ts e2e/ai-recommendations.spec.ts
+      - run: npx playwright test e2e/optimization.spec.ts e2e/ai-recommendations.spec.ts e2e/account-enrollment.spec.ts
 
   production-optimization-ui:
     runs-on: ubuntu-latest

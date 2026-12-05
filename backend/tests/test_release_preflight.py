@@ -160,3 +160,16 @@ def test_production_optimization_requires_paired_flags_and_both_reviews() -> Non
     data["preview"]["frontend"]["NEXT_PUBLIC_PRODUCTION_OPTIMIZATION"] = "1"
     with pytest.raises(ValueError, match="disabled in preview"):
         validate_release(data)
+
+
+@pytest.mark.parametrize("name", ["preview", "production"])
+def test_account_enrollment_requires_reviewed_email_delivery(name: str) -> None:
+    data = manifest()
+    data[name]["frontend"]["NEXT_PUBLIC_ACCOUNT_ENROLLMENT"] = "1"
+    with pytest.raises(ValueError, match="requires email"):
+        validate_release(data)
+    data[name]["auth_email_reviewed"] = True
+    validate_release(data)
+    data[name]["frontend"]["NEXT_PUBLIC_ACCOUNT_ENROLLMENT"] = "true"
+    with pytest.raises(ValueError, match="Invalid account enrollment"):
+        validate_release(data)

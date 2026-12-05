@@ -26,3 +26,15 @@ export function browserAuth(): SupabaseClient {
   });
   return client;
 }
+
+// Registration and recovery never place their temporary session in the trip client.
+export const accountEnrollmentEnabled = process.env.NEXT_PUBLIC_ACCOUNT_ENROLLMENT === "1";
+
+export function enrollmentAuth(): SupabaseClient {
+  if (typeof window === "undefined" || !authConfigured() || !accountEnrollmentEnabled) {
+    throw new Error("Account enrollment is disabled");
+  }
+  return createClient(url, key, {
+    auth: { storageKey: "tabi-enrollment", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
