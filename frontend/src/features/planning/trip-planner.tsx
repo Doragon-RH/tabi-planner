@@ -2,6 +2,7 @@
 
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { validateTrip, type SearchPlace } from "@/lib/api";
+import { configuredOptimizationMode } from "@/lib/optimization-mode";
 import { PlaceSearch } from "./place-search";
 import { MealSuggestions } from "./meal-suggestions";
 import { AiRecommendations } from "./ai-recommendations";
@@ -312,8 +313,8 @@ export function TripPlanner() {
             <p className="text-sm text-slate-600">候補：必須 {result.priority_counts.must}件 ／ 希望 {result.priority_counts.want}件 ／ 興味 {result.priority_counts.interested}件</p>
           </div>
         )}
-        <p className="mt-4 text-xs leading-relaxed text-slate-500">入力確認だけでは旅程は生成されません。開発用の最適化が有効な場合、マイ旅行で保存後に計算できます。未保存の入力内容は再読み込みするとリセットされます。</p>
-        {process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION === "1" && <a href="#my-trips" className="mt-3 inline-block text-sm text-emerald-800 underline">マイ旅行で保存・最適化する</a>}
+        <p className="mt-4 text-xs leading-relaxed text-slate-500">入力確認だけでは旅程は生成されません。最適化が有効な場合、マイ旅行で保存後に計算できます。未保存の入力内容は再読み込みするとリセットされます。</p>
+        {configuredOptimizationMode !== "disabled" && <a href="#my-trips" className="mt-3 inline-block text-sm text-emerald-800 underline">マイ旅行で保存・最適化する</a>}
       </Panel>
     </div>
   );

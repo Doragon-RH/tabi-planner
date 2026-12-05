@@ -21,6 +21,7 @@ class Frontend(BaseModel):
     NEXT_PUBLIC_SUPABASE_URL: str
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: str = Field(repr=False)
     NEXT_PUBLIC_LOCAL_OPTIMIZATION: str
+    NEXT_PUBLIC_PREVIEW_OPTIMIZATION: str = "0"
 
 
 class Backend(BaseModel):
@@ -31,6 +32,7 @@ class Backend(BaseModel):
     CORS_ORIGINS: str
     SUPABASE_URL: str
     SUPABASE_PUBLISHABLE_KEY: str = Field(repr=False)
+    HOSTED_QUEUE_API_ENABLED: str = "0"
 
 
 class Environment(BaseModel):
@@ -83,6 +85,14 @@ def validate_environment(environment: Environment, name: str) -> tuple[str, str,
         raise ValueError("Use matching publishable keys only")
     if front.NEXT_PUBLIC_LOCAL_OPTIMIZATION != "0":
         raise ValueError("Local optimization must be disabled in hosted builds")
+    preview_flag = front.NEXT_PUBLIC_PREVIEW_OPTIMIZATION
+    queue_flag = back.HOSTED_QUEUE_API_ENABLED
+    if preview_flag not in {"0", "1"} or queue_flag not in {"0", "1"}:
+        raise ValueError("Invalid preview optimization flag")
+    if name != "preview" and (preview_flag != "0" or queue_flag != "0"):
+        raise ValueError("Preview optimization must be disabled in production")
+    if preview_flag != queue_flag:
+        raise ValueError("Frontend and backend preview optimization flags must match")
     if len({frontend, backend, supabase}) != 3:
         raise ValueError("Expected separate frontend, backend and Supabase origins")
     return frontend, backend, supabase

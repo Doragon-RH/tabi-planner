@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { authConfigured, browserAuth } from "@/lib/supabase";
+import { configuredOptimizationMode } from "@/lib/optimization-mode";
 import { TripDeletedCleanupError, createTrip, deleteTrip, listTrips, readTrip, updateTrip, type StoredTrip, type TripSummary } from "@/lib/api";
 import type { TripDraft } from "./types";
 import { OptimizationPanel } from "../itinerary/optimization-panel";
 
-const optimizationEnabled = process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION === "1";
+const optimizationEnabled = configuredOptimizationMode !== "disabled";
 
 const button = "rounded-lg border border-emerald-800 px-3 py-2 text-sm font-medium disabled:opacity-50";
 const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -210,7 +211,8 @@ export function TripLibrary({ draft, onReplace, onReset }: {
       )}
       {optimizationEnabled && session && saved && (saved.snapshot === snapshot ? (
         <OptimizationPanel key={session.user.id + ":" + saved.id + ":" + saved.revision}
-          draft={draft} ownerId={session.user.id} tripId={saved.id} revision={saved.revision} />
+          draft={draft} ownerId={session.user.id} tripId={saved.id} revision={saved.revision}
+          preview={configuredOptimizationMode === "preview"} />
       ) : <p role="status" className="text-sm text-amber-900">旅行条件が変更されたため、以前の計算結果は表示しません。再保存してください。</p>)}
       {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
       <p className="text-xs text-slate-500">ログインセッションはこのページ内のみ保持します。未保存の入力は再読み込みで失われます。</p>
