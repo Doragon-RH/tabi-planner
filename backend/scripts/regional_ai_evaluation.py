@@ -102,9 +102,7 @@ def main() -> int:
     )
     catalog = PlaceCatalog(records)
     trials = [
-        evaluate_case(
-            catalog, case, 1, args.base_url, args.model, 60, chat_request, "guarded_flat"
-        )
+        evaluate_case(catalog, case, 1, args.base_url, args.model, 60, chat_request, "guarded_flat")
         for case in cases_for(records)
     ]
     print(
