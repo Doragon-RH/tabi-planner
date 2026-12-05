@@ -22,6 +22,7 @@ class Frontend(BaseModel):
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: str = Field(repr=False)
     NEXT_PUBLIC_LOCAL_OPTIMIZATION: str
     NEXT_PUBLIC_PREVIEW_OPTIMIZATION: str = "0"
+    NEXT_PUBLIC_PRODUCTION_OPTIMIZATION: str = "0"
     NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: str = "0"
 
 
@@ -34,6 +35,8 @@ class Backend(BaseModel):
     SUPABASE_URL: str
     SUPABASE_PUBLISHABLE_KEY: str = Field(repr=False)
     HOSTED_QUEUE_API_ENABLED: str = "0"
+    HOSTED_PRODUCTION_RELEASE_REVIEWED: str = "0"
+    HOSTED_SOLVER_LICENSE_REVIEWED: str = "0"
 
 
 class Environment(BaseModel):
@@ -94,13 +97,27 @@ def validate_environment(environment: Environment, name: str) -> tuple[str, str,
     if front.NEXT_PUBLIC_LOCAL_RECOMMENDATIONS != "0":
         raise ValueError("Local recommendations must be disabled in hosted builds")
     preview_flag = front.NEXT_PUBLIC_PREVIEW_OPTIMIZATION
+    production_flag = front.NEXT_PUBLIC_PRODUCTION_OPTIMIZATION
     queue_flag = back.HOSTED_QUEUE_API_ENABLED
-    if preview_flag not in {"0", "1"} or queue_flag not in {"0", "1"}:
-        raise ValueError("Invalid preview optimization flag")
-    if name != "preview" and (preview_flag != "0" or queue_flag != "0"):
-        raise ValueError("Preview optimization must be disabled in production")
-    if preview_flag != queue_flag:
-        raise ValueError("Frontend and backend preview optimization flags must match")
+    review = back.HOSTED_PRODUCTION_RELEASE_REVIEWED
+    license_review = back.HOSTED_SOLVER_LICENSE_REVIEWED
+    if any(
+        flag not in {"0", "1"}
+        for flag in (preview_flag, production_flag, queue_flag, review, license_review)
+    ):
+        raise ValueError("Invalid hosted optimization flag")
+    if name == "production":
+        if preview_flag != "0":
+            raise ValueError("Preview optimization must be disabled in production")
+        if production_flag != queue_flag:
+            raise ValueError("Frontend and backend production optimization flags must match")
+        if queue_flag == "1" and (review != "1" or license_review != "1"):
+            raise ValueError("Production optimization requires release and solver license review")
+    else:
+        if production_flag != "0" or review != "0":
+            raise ValueError("Production optimization must be disabled in preview")
+        if preview_flag != queue_flag:
+            raise ValueError("Frontend and backend preview optimization flags must match")
     if len({frontend, backend, supabase}) != 3:
         raise ValueError("Expected separate frontend, backend and Supabase origins")
     return frontend, backend, supabase

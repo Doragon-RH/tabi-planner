@@ -81,3 +81,10 @@ APIはジョブをキューに登録するだけで、既存の独立ワーカ�
 ## 検証環境のブラウザからの計算
 
 フロントの `NEXT_PUBLIC_PREVIEW_OPTIMIZATION=1` とバックエンドの `HOSTED_QUEUE_API_ENABLED=1` を検証環境だけで明示して有効化する。既存のlocalフラグとの同時指定はUIを無効にする。両方の公開フラグは既定0、productionはオフライン設定検査で1を拒否する。フロントのフラグはUI表示のみで、認証・所有者・最大案数・受付制限は従来どおりAPI側で強制する。検証用UIは設定済みアカウントで保存済み旅行から無料1案を生成し、計算状態・再読込・再計画・削除を既存APIで扱う。別のHTTPSオリジンを模したPlaywright試験を追加する。実クラウドへの接続・契約・デプロイは行わない。AI・決済は検証環境でまだ無効。
+
+
+## 初期公開向けの無料旅程計算の接続条件
+
+本番用コードでは従来のpreviewと別に NEXT_PUBLIC_PRODUCTION_OPTIMIZATION を追加し、local/preview/production の複数同時指定や不正値を拒否する。既定はすべて0。APP_ENV=production と HOSTED_QUEUE_API_ENABLED=1 に加え、HOSTED_PRODUCTION_RELEASE_REVIEWED=1 および HOSTED_SOLVER_LICENSE_REVIEWED=1 を運用者が明示しない限り、APIは起動時に有効化を拒否する。独立ワーカーも同じproductionレビューを要求し、API・workerの混在やlocal課金設定を拒否する。既存の認証、所有者照合、共有キュー、無料1案制限、TLS verify-full、データ保持期限を維持する。
+
+公開設定検査でproductionのUIとAPIフラグの一致・レビューを確認する。CIは実クラウドに接続せず、模擬認証ブラウザ操作・設定拒否・API専用イメージを検証する。この変更は本番公開やレビューそのものではない。実環境での専用DB権限、SSL強制、認証、経路/カタログ、負荷、ワーカー稼働、運用・商用ライセンス承認を確認するまでレビュー値を1に設定しない。AI推薦と有料権限は引き続き無効。接続仕様: https://supabase.com/docs/guides/database/connecting-to-postgres
