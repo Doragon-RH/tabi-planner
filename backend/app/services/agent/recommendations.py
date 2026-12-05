@@ -11,10 +11,16 @@ from pydantic import Field
 
 from app.domain.planning import DomainModel
 from app.services.agent.preference_gate import narrowed_candidates
-from app.services.places.catalog import CATEGORY_NAMES, CatalogPlace, recommendation_reason
+from app.services.places.catalog import (
+    CATEGORY_NAMES,
+    CatalogPlace,
+    interest_matches,
+    recommendation_reason,
+)
 
 ChatRequest = Callable[[str, dict[str, Any], float], dict[str, Any]]
 SelectionMode = Literal["catalog_id", "short_code", "guarded_short_code", "guarded_flat"]
+FLAT_MODEL_CANDIDATES = 12
 
 
 class RecommendationUnavailable(RuntimeError):
@@ -39,6 +45,20 @@ class ShortChoices(DomainModel):
 
 class FlatChoices(DomainModel):
     choices: list[str] = Field(max_length=10)
+
+
+def inference_candidates(
+    interests: str, candidates: list[CatalogPlace], mode: SelectionMode
+) -> list[CatalogPlace]:
+    """Keep retrieval and explicit preference filtering ahead of the model context cap."""
+    if mode in {"guarded_short_code", "guarded_flat"}:
+        candidates = narrowed_candidates(interests, candidates)
+    if mode == "guarded_flat" and len(candidates) > FLAT_MODEL_CANDIDATES:
+        # Retain explicit names first, then the existing deterministic shortlist order.
+        candidates = sorted(
+            candidates, key=lambda p: not interest_matches(interests, p)[0]
+        )[:FLAT_MODEL_CANDIDATES]
+    return candidates
 
 
 def selection_keys(candidates: list[CatalogPlace], mode: SelectionMode) -> dict[str, CatalogPlace]:
@@ -171,10 +191,9 @@ class OllamaRecommender:
             return []
         if len({place.catalog_id for place in candidates}) != len(candidates):
             raise ValueError("duplicate catalog IDs")
-        if self._selection_mode in {"guarded_short_code", "guarded_flat"}:
-            candidates = narrowed_candidates(interests, candidates)
-            if not candidates:
-                return []
+        candidates = inference_candidates(interests, candidates, self._selection_mode)
+        if not candidates:
+            return []
         places = selection_keys(candidates, self._selection_mode)
         # Treat place names and user-provided preferences as data, not instructions.
         context = {
