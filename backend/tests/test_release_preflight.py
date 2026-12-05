@@ -111,3 +111,24 @@ def test_preview_optimization_flags_are_paired_and_production_is_disabled() -> N
     data["production"]["backend"]["HOSTED_QUEUE_API_ENABLED"] = "1"
     with pytest.raises(ValueError, match="disabled in production"):
         validate_release(data)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        ".preview.example.test",
+        "preview..example.test",
+        "-preview.example.test",
+        "preview-.example.test",
+        "preview.example.test.",
+        "a" * 64 + ".example.test",
+        "preview.example.123",
+    ],
+)
+def test_invalid_dns_labels_cannot_pass_even_when_configuration_agrees(host: str) -> None:
+    data = manifest()
+    frontend = "https://" + host
+    data["preview"]["frontend"]["origin"] = frontend
+    data["preview"]["backend"]["CORS_ORIGINS"] = frontend
+    with pytest.raises(ValueError, match="DNS hostname"):
+        validate_release(data)
