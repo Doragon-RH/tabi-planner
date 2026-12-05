@@ -207,3 +207,40 @@ def test_unavailable_timezone_is_not_assumed_valid(tmp_path: Path) -> None:
     path = fixture(tmp_path / "feed.zip", timezone="Not/AZone")
     report = audit_service_dates(path, (MON,))
     assert report.days[0].status == "unknown"
+
+
+FREQUENCY_HEADER = "trip_id,start_time,end_time,headway_secs,exact_times\n"
+
+
+def test_frequency_windows_are_audited_without_expanding_departures(tmp_path: Path) -> None:
+    path = fixture(tmp_path / "frequency.zip", trips=ONE_TRIP)
+    with ZipFile(path, "a") as archive:
+        archive.writestr(
+            "frequencies.txt",
+            FREQUENCY_HEADER + "t1,23:00:00,24:00:00,600,0\nt1,24:00:00,25:00:00,900,1\n",
+        )
+    report = audit_service_dates(path, (MON,))
+    assert not report.issues
+    assert report.stop_audit is not None
+    assert report.stop_audit.frequency_records == 2
+    assert report.stop_audit.frequency_trips == 1
+    assert report.days[0].active_trip_records == 1
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        "missing,08:00:00,09:00:00,600,0\n",
+        "t1,09:00:00,08:00:00,600,0\n",
+        "t1,08:00:00,09:00:00,0,0\n",
+        "t1,08:00:00,09:00:00,600,2\n",
+        "t1,08:00:00,09:00:00,600,0\nt1,08:30:00,10:00:00,600,1\n",
+    ],
+)
+def test_invalid_frequency_windows_are_unknown(tmp_path: Path, records: str) -> None:
+    path = fixture(tmp_path / "frequency.zip", trips=ONE_TRIP)
+    with ZipFile(path, "a") as archive:
+        archive.writestr("frequencies.txt", FREQUENCY_HEADER + records)
+    report = audit_service_dates(path, (MON,))
+    assert report.issues
+    assert report.days[0].status == "unknown"
