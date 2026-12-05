@@ -86,7 +86,9 @@ def checked_queue_role(connection: Any, login_name: str) -> Session:
     return Session(connection)
 
 
-def local_postgres_store(settings: QueueConnection) -> PostgresJobStore:
+def local_postgres_store(
+    settings: QueueConnection, *, ledger_authorization: bool = False
+) -> PostgresJobStore:
     # Optional, hash-pinned development driver. Normal backend/container builds
     # do not require or load it. Import only after validating explicit local configuration.
     try:
@@ -112,12 +114,14 @@ def local_postgres_store(settings: QueueConnection) -> PostgresJobStore:
                 ),
                 prepare_threshold=None,
             ) as connection:
+                if ledger_authorization:
+                    connection.execute("set transaction isolation level read committed")
                 yield checked_queue_role(connection, settings.login)
         except driver.Error as exc:
             state = getattr(exc, "sqlstate", None)
             raise DatabaseFailure(state if isinstance(state, str) else None) from None
 
-    return PostgresJobStore(transaction)
+    return PostgresJobStore(transaction, ledger_authorization=ledger_authorization)
 
 
 def configured_optimization_jobs(app_env: str) -> JobQueue | None:
@@ -145,4 +149,7 @@ def configured_optimization_jobs(app_env: str) -> JobQueue | None:
             raise ValueError()
     except ValueError:
         raise ValueError("Shared local queue requires local Supabase Auth and Data API") from None
-    return local_postgres_store(QueueConnection.parse(url))
+    return local_postgres_store(
+        QueueConnection.parse(url),
+        ledger_authorization=bool(os.environ.get("LOCAL_BILLING_POSTGRES_URL")),
+    )

@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import Field, ValidationError
 
 from app.domain.planning import DomainModel, TripDraft
+from app.services.billing.entitlements import PlanAccessDenied
 from app.services.optimization.contracts import SolveResult
 from app.services.optimization.jobs import JobConflict, JobNotFound, JobState, QueueUnavailable
 from app.services.optimization.queue_contracts import (
@@ -112,8 +113,9 @@ class PostgresJobStore:
     Never hold it open during routing or solving.
     """
 
-    def __init__(self, transaction: Transaction) -> None:
+    def __init__(self, transaction: Transaction, *, ledger_authorization: bool = False) -> None:
         self._transaction = transaction
+        self._ledger_authorization = ledger_authorization
 
     @contextmanager
     def _session(self) -> Iterator[QuerySession]:
@@ -147,6 +149,26 @@ class PostgresJobStore:
             raise QueueUnavailable("Unexpected queue job identity")
         return found
 
+    @staticmethod
+    def _check_paid_admission(session: QuerySession, owner: UUID, trip: UUID) -> None:
+        # Same transaction lock as ledger write triggers. With READ COMMITTED,
+        # the following separate statement observes writes committed while waiting.
+        session.query("select pg_catalog.pg_advisory_xact_lock(84109,2)::text")
+        active = boolean(
+            session.query(
+                "select exists(select 1 from tabi_billing.grants g "
+                "cross join lateral (select active,valid_from,valid_until "
+                "from tabi_billing.events where grant_id=g.grant_id "
+                "order by revision desc limit 1) e "
+                "where g.owner_id=%s::uuid and (g.trip_id is null or g.trip_id=%s::uuid) "
+                "and e.active and e.valid_from<=statement_timestamp() "
+                "and e.valid_until>statement_timestamp())::text",
+                (str(owner), str(trip)),
+            )
+        )
+        if not active:
+            raise PlanAccessDenied("Paid grant is no longer active")
+
     def submit(
         self,
         owner: UUID,
@@ -160,6 +182,11 @@ class PostgresJobStore:
             raise ValueError("Requested plans exceed the authorized count (default one plan)")
         checked = checked_request(draft, request)
         with self._session() as session:
+            if self._ledger_authorization and checked.requested_plans > 1:
+                # Take the queue lock before testing validity, so a wait for queue
+                # capacity cannot make an already expired grant look active.
+                self._maintain(session)
+                self._check_paid_admission(session, owner, trip)
             job = record(
                 session.query(
                     "select to_jsonb(j)::text from tabi_queue.submit("
