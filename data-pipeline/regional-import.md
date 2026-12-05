@@ -21,3 +21,28 @@ OvertureはPointのGeoJSON FeatureCollection（propertiesにid、names、basic_c
 - https://docs.overturemaps.org/guides/places/
 - https://docs.overturemaps.org/getting-data/
 - https://wiki.openstreetmap.org/wiki/Overpass_JSON
+
+## Overtureの出典レビュー
+
+OvertureのCLI取り込みでは `--overture-source-policy` が必須。
+対象のデータ版・取り込み先ライセンスに対して確認済みの出典名と
+原本のライセンス表記を組にしてJSONに記録する。
+以下は形式説明用の架空例であり、実際のライセンス承認ではない。
+
+    {
+      "dataset_version": "reviewed-release",
+      "reviewed_license": "CDLA-Permissive-2.0",
+      "sources": [{"dataset": "reviewed-source", "license": null}]
+    }
+
+`license: null` はライセンスを自動認定する意味ではなく、原本に表記がない
+場合に、その出典の配布条件を別途確認した上で明示的に登録する値。
+GeoJSONのproperties.sources内で、全体を表すproperty=""と全ての属性別出典を確認する。
+未登録の出典・ライセンス表記、原本の出典欠落、不正な形式の施設は
+unapproved_provenanceとして除外する。報告にポリシーファイルのSHA-256を残す。
+
+原本・ポリシー・利用条件の確認記録はデータ版ごとに保管し、
+実データのレビュー・配布可否・必要な帰属表示は別途確認する。
+合成テストのみであり、現時点では実Overtureデータの商用利用を承認していない。
+
+公式仕様: https://docs.overturemaps.org/schema/reference/common/source_item/
