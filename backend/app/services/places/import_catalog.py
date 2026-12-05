@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -81,6 +82,8 @@ def load_overture_policy(
         ):
             raise ValueError("source policy license must be nonempty or explicitly null")
         approved.add((dataset, license_label))
+    if len(approved) != len(sources):
+        raise ValueError("duplicate source policy entry")
     return approved
 
 
@@ -100,7 +103,9 @@ def overture_sources_approved(
             source.get("dataset"),
             source.get("license"),
         )
-        if not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
+        if not isinstance(pointer, str) or (
+            pointer and (not pointer.startswith("/") or re.search(r"~(?![01])", pointer))
+        ):
             return False
         if not isinstance(dataset, str) or not dataset.strip():
             return False
@@ -283,6 +288,15 @@ def import_report(
     }
 
 
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=["osm", "overture"], required=True)
@@ -315,7 +329,7 @@ def main() -> None:
             parser.error("source policy exceeds size limit")
         try:
             approved_sources = load_overture_policy(
-                json.loads(policy_raw),
+                json.loads(policy_raw, object_pairs_hook=unique_object),
                 dataset_version=args.dataset_version,
                 license_name=args.reviewed_license,
             )
