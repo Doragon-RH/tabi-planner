@@ -1,4 +1,4 @@
-"""Opt-in preview PostGIS connection. No hosted import or production switch."""
+"""Explicit reviewed hosted catalog connections; no automatic publication."""
 
 import os
 import re
@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
 from threading import BoundedSemaphore
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from app.services.optimization.hosted_queue import POOLER
@@ -27,7 +28,13 @@ class HostedCatalogConnection:
 
     @classmethod
     def parse(
-        cls, url: str, auth_url: str, digest: str, certificate: Path
+        cls,
+        url: str,
+        auth_url: str,
+        digest: str,
+        certificate: Path,
+        *,
+        purpose: Literal["api", "import"] = "api",
     ) -> "HostedCatalogConnection":
         try:
             if any(c.isspace() or ord(c) < 32 for c in url + auth_url):
@@ -61,22 +68,26 @@ class HostedCatalogConnection:
                 role = username.removesuffix("." + project)
             else:
                 raise ValueError()
-            if not re.fullmatch(r"tabi_catalog_api_[a-z0-9_]{1,40}", role):
+            if purpose not in {"api", "import"} or not re.fullmatch(
+                rf"tabi_catalog_{purpose}_[a-z0-9_]{{1,40}}", role
+            ):
                 raise ValueError()
             return cls(host, username, role, password, digest, certificate)
         except (OSError, ValueError, UnicodeError):
-            raise ValueError("Invalid preview catalog connection") from None
+            raise ValueError("Invalid hosted catalog connection") from None
 
 
 class HostedPostgisReader(PostgisReader):
     def __init__(self, settings: HostedCatalogConnection) -> None:
+        if not re.fullmatch(r"tabi_catalog_api_[a-z0-9_]{1,40}", settings.login_role):
+            raise ValueError("A dedicated hosted reader login is required")
         self.settings = settings
         self._slot = BoundedSemaphore(2)
 
     @contextmanager
     def reader(self) -> Iterator[PostgisCatalog]:
         if not self._slot.acquire(timeout=2):
-            raise CatalogUnavailable("Preview catalog capacity exceeded")
+            raise CatalogUnavailable("Hosted catalog capacity exceeded")
         try:
             try:
                 driver = import_module("psycopg")
@@ -103,7 +114,7 @@ class HostedPostgisReader(PostgisReader):
                     checked_catalog_role(conn, self.settings.login_role)
                     yield PostgisCatalog(conn, self.settings.digest, require_reviewed=True)
             except (driver.Error, ValueError):
-                raise CatalogUnavailable("Preview facility catalog unavailable") from None
+                raise CatalogUnavailable("Hosted facility catalog unavailable") from None
         finally:
             self._slot.release()
 
@@ -112,8 +123,14 @@ def configured_hosted_catalog(app_env: str) -> CatalogReader | None:
     flag = os.environ.get("HOSTED_PLACE_POSTGRES_ENABLED", "0")
     if flag == "0":
         return None
-    if flag != "1" or app_env != "preview" or os.environ.get("APP_ENV") != "preview":
-        raise ValueError("Hosted catalog requires explicit preview configuration")
+    if (
+        flag != "1"
+        or app_env not in {"preview", "production"}
+        or os.environ.get("APP_ENV") != app_env
+    ):
+        raise ValueError("Hosted catalog requires explicit matching hosted configuration")
+    if app_env == "production" and os.environ.get("HOSTED_PRODUCTION_RELEASE_REVIEWED") != "1":
+        raise ValueError("Production catalog requires explicit release review")
     if (
         any(
             os.environ.get(name)
@@ -123,11 +140,12 @@ def configured_hosted_catalog(app_env: str) -> CatalogReader | None:
                 "LOCAL_PLACE_POSTGRES_URL",
                 "LOCAL_PLACE_POSTGRES_IMPORT_URL",
                 "LOCAL_PLACE_POSTGRES_SHA256",
+                "HOSTED_PLACE_POSTGRES_IMPORT_URL",
             )
         )
         or os.environ.get("LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC", "0") != "0"
     ):
-        raise ValueError("Choose one reviewed preview catalog")
+        raise ValueError("Choose one reviewed hosted catalog")
     if os.environ.get("HOSTED_PLACE_CATALOG_REVIEWED") != "1":
         raise ValueError("Operator review of facility provenance is required")
     return HostedPostgisReader(

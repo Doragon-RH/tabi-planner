@@ -123,3 +123,10 @@ uv run --no-sync python -m app.services.places.local_import --catalog /path/cata
 ## 検証環境のPostGIS読み取り（明示opt-in）
 
 既存の公開用ファイル経路を維持し、別の設定として明示APP_ENV=previewかつHOSTED_PLACE_POSTGRES_ENABLED=1のみ、マイグレーション適用済みDBの読み取りを有効化する。HOSTED_PLACE_CATALOG_REVIEWED=1、独立レビュー済みのHOSTED_PLACE_POSTGRES_SHA256、専用tabi_catalog_api_ログインのHOSTED_PLACE_POSTGRES_URL、SUPABASE_URLと同一プロジェクト、絶対パスのHOSTED_PLACE_POSTGRES_CA_FILEが必須。TLS verify-full、read-only transaction、SET LOCAL ROLE、時間/接続数制限。直接接続またはsession poolerのみ。合成版の許可、ローカル設定、ファイル版との混在、productionでの有効化は拒否する。DBから返すレコードについても既存のレビュー可能な出典・ID・ライセンス条件を再検査する。これはデータが実在することや商用利用を独立して承認するものではなく、実DBのTLS/接続設定・承認済みデータの取込・実環境確認は運用準備で行う。既存のpsycopgを含むAPIイメージを使用し、クラウドDBの変更・デプロイはしない。
+
+
+## 本番用カタログの準備と独立取込CLI
+
+productionでも既定は無効。HOSTED_PRODUCTION_RELEASE_REVIEWED=1 に加えて従来のHOSTED_PLACE_CATALOG_REVIEWED=1、専用読取ログイン、固定digest、同じプロジェクトのTLS設定を明示した場合のみPostGIS読み取りを構成する。既存のファイル版も維持する。
+
+運用者は別の環境で `python -m app.services.places.hosted_import --check --catalog /path/catalog.json --sha256 <reviewed-digest>` を使い、ネットワークなしで原本と照合済みの正規化スナップショットを事前検査できる。実環境の準備と独立のレビュー後に限り、同CLIの --apply で専用tabi_catalog_import_ログインのHOSTED_PLACE_POSTGRES_IMPORT_URLを使用して新しい不変版を単一トランザクションで取り込める。productionでは別のreleaseレビューを要求し、読取/ローカル資格情報や合成許可との混在を拒否する。verify-full、CA、専用SET ROLEを維持する。既存版の置換・削除・公開digestの切替はしない。失敗や通信切断時はDBの結果を確認してから再実行する。模擬driver試験であり、実クラウドへの取り込み・商用承認・公開は行っていない。
