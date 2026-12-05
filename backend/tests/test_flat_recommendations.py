@@ -81,7 +81,11 @@ def test_large_shortlist_is_bounded_after_gating_and_explicit_name_prioritized()
     template = catalog.search(limit=50)[0]
     records = [
         template.model_copy(
-            update={"source_id": f"fixture/{i}", "name": f"検証食堂{i:02}", "category": "restaurant"}
+            update={
+                "source_id": f"fixture/{i}",
+                "name": f"検証食堂{i:02}",
+                "category": "restaurant",
+            }
         )
         for i in range(1, 49)
     ]
