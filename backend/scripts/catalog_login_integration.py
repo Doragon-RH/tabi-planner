@@ -92,7 +92,8 @@ def disposable_catalog(
                             "LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC": "1" if synthetic else "0",
                         },
                     ):
-                        assert import_file(path, digest, synthetic=synthetic) == (digest, record_count)
+                        imported = import_file(path, digest, synthetic=synthetic)
+                        assert imported == (digest, record_count)
                         imported_digest = digest
                         yield path, digest
             finally:

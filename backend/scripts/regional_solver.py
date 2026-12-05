@@ -118,7 +118,12 @@ def select_from_api(
         response = expect(
             api.get(
                 "/api/v1/places/search",
-                params={"q": record.name, "region": REGION, "category": record.category, "limit": 50},
+                params={
+                    "q": record.name,
+                    "region": REGION,
+                    "category": record.category,
+                    "limit": 50,
+                },
             ),
             200,
             "regional facility search",
