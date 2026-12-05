@@ -1,0 +1,64 @@
+name: Private Schema Migration Development CI
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - "supabase/**"
+      - ".github/workflows/private-schema-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - name: Generate candidate filenames using pinned CLI
+        run: |
+          supabase --version
+          supabase migration new --help
+          supabase migration new facility_catalog
+          supabase migration new billing_ledger
+          for name in facility_catalog billing_ledger; do
+            set -- supabase/migrations/*_"$name".sql
+            test "$#" = 1
+            test -f "$1"
+            echo "Generated candidate: $1"
+          done
+          sed '1c\-- Private facility catalog. Apply only after release review.' supabase/schema-drafts/catalog.sql > "$(find supabase/migrations -name '*_facility_catalog.sql')"
+          sed '1c\-- Private entitlement ledger. Apply only after release review.' supabase/schema-drafts/billing.sql > "$(find supabase/migrations -name '*_billing_ledger.sql')"
+      - name: Apply to fresh disposable local database
+        run: |
+          supabase db start --help
+          supabase db start
+      - name: Inspect private schemas
+        run: |
+          supabase db lint --schema tabi_catalog --level error
+          supabase db lint --schema tabi_billing --level error
+          supabase db advisors
+          supabase migration list
+      - name: Verify that all four tables are private and have RLS
+        run: |
+          docker exec -i supabase_db_tabi-planner psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
+          DO $$
+          BEGIN
+            IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname IN ('tabi_catalog','tabi_billing') AND c.relkind='r' AND c.relrowsecurity) <> 4 THEN
+              RAISE EXCEPTION 'Private tables missing or RLS disabled';
+            END IF;
+            IF EXISTS (SELECT 1 FROM pg_namespace n CROSS JOIN (VALUES ('anon'),('authenticated'),('service_role')) roles(role_name)
+              WHERE n.nspname IN ('tabi_catalog','tabi_billing') AND has_schema_privilege(roles.role_name,n.oid,'USAGE')) THEN
+              RAISE EXCEPTION 'Data API role has private schema access';
+            END IF;
+          END $$;
+          SQL
+      - name: Stop disposable stack
+        if: always()
+        run: supabase stop
