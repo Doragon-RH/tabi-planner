@@ -132,3 +132,12 @@ def test_invalid_dns_labels_cannot_pass_even_when_configuration_agrees(host: str
     data["preview"]["backend"]["CORS_ORIGINS"] = frontend
     with pytest.raises(ValueError, match="DNS hostname"):
         validate_release(data)
+
+
+@pytest.mark.parametrize("name", ["preview", "production"])
+@pytest.mark.parametrize("flag", ["1", "invalid"])
+def test_local_recommendations_are_disabled_for_hosted_builds(name: str, flag: str) -> None:
+    data = manifest()
+    data[name]["frontend"]["NEXT_PUBLIC_LOCAL_RECOMMENDATIONS"] = flag
+    with pytest.raises(ValueError, match="Local recommendations"):
+        validate_release(data)

@@ -157,11 +157,11 @@ export function TripPlanner() {
             placeholder="例：自然の景色、地元のごはん、歴史ある街並み"
             onChange={(e) => update({ interests: e.target.value })} />
         </label>
-        <AiRecommendations key={JSON.stringify([draft.region, draft.interests])}
+        {process.env.NEXT_PUBLIC_LOCAL_RECOMMENDATIONS === "1" && <AiRecommendations key={JSON.stringify([draft.region, draft.interests])}
           region={draft.region} interests={draft.interests}
           addedIds={draft.candidates.flatMap((candidate) => candidate.location.catalog_id ? [candidate.location.catalog_id] : [])}
           full={draft.candidates.length >= MAX_CANDIDATES}
-          onAdd={(place) => addSearchedPlace(place, "ai")} />
+          onAdd={(place) => addSearchedPlace(place, "ai")} />}
       </Panel>
 
       <Panel step="STEP 02" title="行きたい場所を集める" description="全部回れるかどうかは、今は考えなくて大丈夫。気になる候補を自由に登録し、行きたい度合いを選んでください。">

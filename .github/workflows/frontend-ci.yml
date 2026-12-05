@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 15
     env:
       NEXT_PUBLIC_LOCAL_OPTIMIZATION: "1"
+      NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: "1"
       NEXT_PUBLIC_SUPABASE_URL: "https://auth.fixture.example"
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_only"
     defaults:
@@ -53,13 +54,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test e2e/optimization.spec.ts e2e/opening-hours.spec.ts
+      - run: npx playwright test e2e/optimization.spec.ts e2e/opening-hours.spec.ts e2e/ai-recommendations.spec.ts
 
   preview-optimization-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       NEXT_PUBLIC_LOCAL_OPTIMIZATION: "0"
+      NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: "0"
       NEXT_PUBLIC_PREVIEW_OPTIMIZATION: "1"
       NEXT_PUBLIC_API_BASE_URL: "https://api.fixture.example"
       NEXT_PUBLIC_SUPABASE_URL: "https://auth.fixture.example"
@@ -76,4 +78,4 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npx playwright test e2e/optimization.spec.ts
+      - run: npx playwright test e2e/optimization.spec.ts e2e/ai-recommendations.spec.ts

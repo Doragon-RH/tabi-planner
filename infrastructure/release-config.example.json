@@ -6,7 +6,8 @@
       "NEXT_PUBLIC_SUPABASE_URL": "https://auth-preview.example.test",
       "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_preview_fixture",
       "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
-      "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0"
+      "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0",
+      "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0"
     },
     "backend": {
       "origin": "https://api-preview.example.test",
@@ -24,7 +25,8 @@
       "NEXT_PUBLIC_SUPABASE_URL": "https://auth-production.example.test",
       "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_production_fixture",
       "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
-      "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0"
+      "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0",
+      "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0"
     },
     "backend": {
       "origin": "https://api-production.example.test",
