@@ -3,8 +3,10 @@
 import os
 import secrets
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, time
+from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
@@ -159,8 +161,26 @@ def exercise_queue(db_url: str, h1: dict[str, str], h2: dict[str, str], owner: s
                 403,
                 "free plan limit",
             )
-            first = expect(api.post(jobs, headers=h1, json=body), 202, "submit").json()
-            assert first["state"] == "queued"
+            # Two independent API apps share the same PostgreSQL queue, not an in-memory lock.
+            barrier = Barrier(2)
+
+            def submit(client: TestClient):
+                barrier.wait(timeout=10)
+                return expect(client.post(jobs, headers=h1, json=body), 202, "concurrent submit")
+
+            with TestClient(create_app()) as other_api, ThreadPoolExecutor(max_workers=2) as pool:
+                submissions = [pool.submit(submit, client) for client in (api, other_api)]
+                first, duplicate = [submission.result(timeout=20).json() for submission in submissions]
+            assert first["state"] == duplicate["state"] == "queued"
+            assert first["id"] == duplicate["id"]
+
+            # Verify duplicate submissions consume a single shared quota event.
+            with psycopg.connect(db_url, connect_timeout=5) as conn:
+                count = conn.execute(
+                    "select count(*) from tabi_queue.usage_events where job_id = %s",
+                    (UUID(first["id"]),),
+                ).fetchone()
+                assert count == (1,)
             repeated = expect(api.post(jobs, headers=h1, json=body), 202, "idempotent submit")
             assert repeated.json()["id"] == first["id"]
             job_path = jobs + "/" + first["id"]
