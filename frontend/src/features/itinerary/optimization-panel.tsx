@@ -21,8 +21,8 @@ async function tokenFor(ownerId: string) {
   return data.session.access_token;
 }
 
-export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
-  draft: TripDraft; tripId: string; revision: number; ownerId: string;
+export function OptimizationPanel({ draft, tripId, revision, ownerId, preview = false }: {
+  draft: TripDraft; tripId: string; revision: number; ownerId: string; preview?: boolean;
 }) {
   const [inputs, setInputs] = useState<Record<string, DatedEvidenceInput[]>>(() =>
     Object.fromEntries(draft.candidates.map((c) => [c.id, [{ ...initialEvidence(c), day: draft.days[0]?.date ?? "" }]])));
@@ -157,13 +157,13 @@ export function OptimizationPanel({ draft, tripId, revision, ownerId }: {
 
   return (
     <section id="optimization" className="space-y-3 rounded-xl border border-emerald-200 p-4" aria-label="旅程の計算">
-      <h3 className="font-bold">旅程を計算する（開発用）</h3>
+      <h3 className="font-bold">旅程を計算する（{preview ? "検証環境" : "開発用"}）</h3>
       <p className="text-xs text-slate-600">保存済みの条件で選択した移動手段の旅程を計算します。予約済みの宿は固定し、未予約の宿は提出候補から選びます。営業時間と評価は確認した値を指定してください。実際の営業を保証するものではありません。</p>
-      {draft.transport === "public_transport" && <p className="text-sm text-amber-900">公共交通（時刻表・開発検証用）：設定済みのOTPと運行日データが必要です。待ち時間を含めて計算します。データ不足や計算上限によって旅程が得られない場合があります。経路データに含まれる場合は駅・停留所名と乗換区間を表示します。</p>}
+      {draft.transport === "public_transport" && <p className="text-sm text-amber-900">公共交通（時刻表・{preview ? "検証環境" : "開発検証用"}）：設定済みのOTPと運行日データが必要です。待ち時間を含めて計算します。データ不足や計算上限によって旅程が得られない場合があります。経路データに含まれる場合は駅・停留所名と乗換区間を表示します。</p>}
       {conflicts.size > 0 && <p className="text-sm text-amber-900">同じ施設IDまたは同じ座標の候補があります。候補を確認して再保存してください。</p>}
       {unresolved && <p className="text-sm text-amber-900">位置情報が未確定の候補があります。位置を確認して再保存してください。</p>}
       {!eligible && !conflicts.size && !unresolved && <p className="text-sm text-amber-900">移動手段と訪問候補を設定してください。予約済み宿の位置を確定するか、宿泊先未定を選択して保存してください。</p>}
-      <p className="text-xs text-slate-600">開発用の計算結果は開始依頼から7日間を目安に保持します。期限後は再計算が必要です。</p>
+      <p className="text-xs text-slate-600">{preview ? "検証環境" : "開発用"}の計算結果は開始依頼から7日間を目安に保持します。期限後は再計算が必要です。</p>
       {!loaded && !error && <p role="status">計算状態を確認中…</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <button type="button" className={button} disabled={busy} onClick={() => setReload((n) => n + 1)}>計算状態を更新</button>

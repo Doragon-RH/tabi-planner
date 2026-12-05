@@ -152,7 +152,6 @@ def verify(db_url: str, directory: Path, *, synthetic: bool = False) -> dict[str
     ) as conn:
         try:
             conn.execute("set local statement_timeout = '30s'")
-            conn.execute(Path("../supabase/schema-drafts/catalog.sql").read_text(encoding="utf-8"))
             conn.execute("grant tabi_catalog_importer to postgres with set true")
             conn.execute("grant tabi_catalog_reader to postgres with set true")
             conn.execute("set local role tabi_catalog_importer")

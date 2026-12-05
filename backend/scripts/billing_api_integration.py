@@ -4,7 +4,6 @@ import os
 import secrets
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
@@ -51,9 +50,6 @@ def exercise_ledger(
         ) as admin:
             with admin.transaction():
                 admin.execute("set local statement_timeout = '30s'")
-                admin.execute(
-                    Path("../supabase/schema-drafts/billing.sql").read_text(encoding="utf-8")
-                )
                 admin.execute("grant tabi_billing_writer to postgres with set true")
                 admin.execute(
                     sql.SQL(
@@ -66,10 +62,13 @@ def exercise_ledger(
                     )
                 )
 
+            created_grants: set[UUID] = set()
+
             def record(event: GrantEvent) -> None:
                 with admin.transaction():
                     admin.execute("set local role tabi_billing_writer")
                     assert append_verified_event(admin, event)
+                created_grants.add(event.grant_id)
 
             try:
                 with (
@@ -151,9 +150,14 @@ def exercise_ledger(
                         expect(client.delete(path + "?revision=1", headers=headers), 204, "cleanup")
             finally:
                 with admin.transaction():
-                    admin.execute("drop schema tabi_billing cascade")
-                    for role in (login, "tabi_billing_reader", "tabi_billing_writer"):
-                        admin.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
+                    for grant_id in created_grants:
+                        admin.execute(
+                            "delete from tabi_billing.events where grant_id=%s", (grant_id,)
+                        )
+                        admin.execute(
+                            "delete from tabi_billing.grants where grant_id=%s", (grant_id,)
+                        )
+                    admin.execute(sql.SQL("drop role {}").format(sql.Identifier(login)))
     except psycopg.Error:
         raise RuntimeError("Disposable billing integration database operation failed") from None
     print("Real Auth, billing ledger, queue authorization and revocation checks passed")

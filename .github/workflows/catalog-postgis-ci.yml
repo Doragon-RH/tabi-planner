@@ -13,7 +13,7 @@ on:
       - "backend/scripts/catalog_login_integration.py"
       - "backend/tests/test_local_catalog_import.py"
       - "backend/tests/test_postgis_catalog.py"
-      - "supabase/schema-drafts/catalog.sql"
+      - "supabase/migrations/**"
       - "backend/uv.lock"
       - "backend/pyproject.toml"
       - ".github/workflows/catalog-postgis-ci.yml"
@@ -47,7 +47,7 @@ jobs:
           umask 077
           supabase start --output-format json > "$RUNNER_TEMP/catalog-start.json"
           supabase status -o json > "$RUNNER_TEMP/catalog-env.json"
-      - name: Test draft schema in rolled-back transaction
+      - name: Test migrated schema in rolled-back transaction
         working-directory: backend
         run: uv run --no-sync python -m scripts.catalog_postgis_integration "$RUNNER_TEMP/catalog-env.json"
       - name: Test independent importer and API reader connections
