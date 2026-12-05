@@ -29,16 +29,19 @@ def import_file(path: Path, expected_digest: str) -> tuple[str, int]:
         raise ValueError("Operator review of provenance is required")
     if environment == "production" and os.environ.get("HOSTED_PRODUCTION_RELEASE_REVIEWED") != "1":
         raise ValueError("Production import requires explicit release review")
-    if any(
-        os.environ.get(name)
-        for name in (
-            "LOCAL_PLACE_POSTGRES_IMPORT_URL",
-            "LOCAL_PLACE_POSTGRES_URL",
-            "LOCAL_PLACE_POSTGRES_SHA256",
-            "HOSTED_PLACE_POSTGRES_URL",
-            "PLACE_CATALOG_PATH",
+    if (
+        any(
+            os.environ.get(name)
+            for name in (
+                "LOCAL_PLACE_POSTGRES_IMPORT_URL",
+                "LOCAL_PLACE_POSTGRES_URL",
+                "LOCAL_PLACE_POSTGRES_SHA256",
+                "HOSTED_PLACE_POSTGRES_URL",
+                "PLACE_CATALOG_PATH",
+            )
         )
-    ) or os.environ.get("HOSTED_PLACE_POSTGRES_ENABLED", "0") != "0":
+        or os.environ.get("HOSTED_PLACE_POSTGRES_ENABLED", "0") != "0"
+    ):
         raise ValueError("Hosted import must use separate importer-only configuration")
     if os.environ.get("LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC", "0") != "0":
         raise ValueError("Hosted import cannot permit synthetic records")
