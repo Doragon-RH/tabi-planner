@@ -114,16 +114,19 @@ def configured_hosted_catalog(app_env: str) -> CatalogReader | None:
         return None
     if flag != "1" or app_env != "preview" or os.environ.get("APP_ENV") != "preview":
         raise ValueError("Hosted catalog requires explicit preview configuration")
-    if any(
-        os.environ.get(name)
-        for name in (
-            "PLACE_CATALOG_PATH",
-            "PLACE_CATALOG_SHA256",
-            "LOCAL_PLACE_POSTGRES_URL",
-            "LOCAL_PLACE_POSTGRES_IMPORT_URL",
-            "LOCAL_PLACE_POSTGRES_SHA256",
+    if (
+        any(
+            os.environ.get(name)
+            for name in (
+                "PLACE_CATALOG_PATH",
+                "PLACE_CATALOG_SHA256",
+                "LOCAL_PLACE_POSTGRES_URL",
+                "LOCAL_PLACE_POSTGRES_IMPORT_URL",
+                "LOCAL_PLACE_POSTGRES_SHA256",
+            )
         )
-    ) or os.environ.get("LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC", "0") != "0":
+        or os.environ.get("LOCAL_PLACE_POSTGRES_ALLOW_SYNTHETIC", "0") != "0"
+    ):
         raise ValueError("Choose one reviewed preview catalog")
     if os.environ.get("HOSTED_PLACE_CATALOG_REVIEWED") != "1":
         raise ValueError("Operator review of facility provenance is required")

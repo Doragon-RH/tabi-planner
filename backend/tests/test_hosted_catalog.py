@@ -90,7 +90,12 @@ def test_preview_reader_uses_tls_and_rejects_synthetic_snapshot(
         row = MagicMock()
         if "from pg_catalog.pg_roles" in statement:
             row.fetchone.return_value = (
-                "tabi_catalog_api_preview", False, False, False, False, False
+                "tabi_catalog_api_preview",
+                False,
+                False,
+                False,
+                False,
+                False,
             )
         elif "current_user::text" in statement:
             row.fetchone.return_value = ("tabi_catalog_reader", "tabi_catalog_api_preview")

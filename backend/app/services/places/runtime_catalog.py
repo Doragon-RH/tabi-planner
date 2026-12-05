@@ -171,6 +171,7 @@ class LocalPostgisReader(PostgisReader):
         finally:
             self._slot.release()
 
+
 def configured_local_catalog(app_env: str) -> CatalogReader | None:
     if app_env != "local":
         return None
