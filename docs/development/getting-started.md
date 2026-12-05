@@ -71,3 +71,5 @@ docker compose exec ollama ollama list
 Supabase CLIでのローカル初期化はsupabase/README.mdを参照。DockerバックエンドはSUPABASE_URL・SUPABASE_PUBLISHABLE_KEYを設定可能。ローカルSupabaseのHTTPループバックにはネイティブ起動のFastAPIを使う。実クラウド接続は承認済みの検証環境に限定する。
 OSRM・OTPはデータ検証後に起動設定を追加する。現在のAPI疎通には不要。
 クラウド契約・認証情報・課金は不要な段階。
+
+ローカルLLMとカタログを設定し、推薦機能を試す場合だけ frontend/.env.local に NEXT_PUBLIC_LOCAL_RECOMMENDATIONS=1 を設定してフロントエンドを再起動する。既定および公開用ビルドでは推薦UIを表示しない。手動候補検索・追加・旅行計画は引き続き利用可能。公開設定検査ではこの値を0に限定し、バックエンド側の公開環境での推薦拒否も維持する。

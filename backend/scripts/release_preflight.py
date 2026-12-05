@@ -22,6 +22,7 @@ class Frontend(BaseModel):
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: str = Field(repr=False)
     NEXT_PUBLIC_LOCAL_OPTIMIZATION: str
     NEXT_PUBLIC_PREVIEW_OPTIMIZATION: str = "0"
+    NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: str = "0"
 
 
 class Backend(BaseModel):
@@ -90,6 +91,8 @@ def validate_environment(environment: Environment, name: str) -> tuple[str, str,
         raise ValueError("Use matching publishable keys only")
     if front.NEXT_PUBLIC_LOCAL_OPTIMIZATION != "0":
         raise ValueError("Local optimization must be disabled in hosted builds")
+    if front.NEXT_PUBLIC_LOCAL_RECOMMENDATIONS != "0":
+        raise ValueError("Local recommendations must be disabled in hosted builds")
     preview_flag = front.NEXT_PUBLIC_PREVIEW_OPTIMIZATION
     queue_flag = back.HOSTED_QUEUE_API_ENABLED
     if preview_flag not in {"0", "1"} or queue_flag not in {"0", "1"}:

@@ -1,6 +1,24 @@
 import { expect, test } from "@playwright/test";
 
+const enabled = process.env.NEXT_PUBLIC_LOCAL_RECOMMENDATIONS === "1";
+
+test("disabled recommendation UI leaves manual planning available", async ({ page }) => {
+  test.skip(enabled, "Local recommendation build");
+  let calls = 0;
+  await page.route("**/api/v1/places/recommend", async (route) => {
+    calls++;
+    await route.abort();
+  });
+  await page.goto("/");
+  await page.getByLabel("行きたい地域（任意）").fill("検証市");
+  await page.getByLabel("興味・好み（任意）").fill("美術館");
+  await expect(page.getByRole("region", { name: "AIによる訪問先の提案" })).toHaveCount(0);
+  await expect(page.getByLabel("候補地の名前")).toBeVisible();
+  expect(calls).toBe(0);
+});
+
 test("AI candidates are explicit, scoped to the current preferences, and excluded once added", async ({ page }) => {
+  test.skip(!enabled, "Requires explicitly enabled local recommendations");
   const place = {
     catalog_id: "osm:node/321", name: "検証美術館", latitude: 35, longitude: 135,
     region: "検証市", category: "museum", source: "osm", dataset_version: "fixture",
