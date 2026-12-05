@@ -42,6 +42,8 @@ class StopAudit:
     after_midnight_records: int
     untimed_intermediate_records: int
     frequencies_present: bool
+    frequency_records: int = 0
+    frequency_trips: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,42 @@ def gtfs_time(value: str) -> int:
         raise ValueError("stop_times.txt: invalid service-day time")
     hours, minutes, seconds = map(int, value.split(":"))
     return hours * 3600 + minutes * 60 + seconds
+
+
+def audit_frequencies(archive: ZipFile, trip_ids: set[str], limit: int) -> tuple[int, int]:
+    """Validate frequency windows without expanding them into actual departures."""
+    if "frequencies.txt" not in archive.namelist():
+        return 0, 0
+    by_trip: dict[str, list[tuple[int, int]]] = {}
+    count = 0
+    for row in rows(
+        archive,
+        "frequencies.txt",
+        ("trip_id", "start_time", "end_time", "headway_secs"),
+        limit,
+        optional=("exact_times",),
+    ):
+        tid = row["trip_id"]
+        start, end = gtfs_time(row["start_time"]), gtfs_time(row["end_time"])
+        headway = row["headway_secs"]
+        if (
+            tid not in trip_ids
+            or start >= end
+            or not re.fullmatch(r"[0-9]{1,10}", headway)
+            or int(headway) < 1
+            or row["exact_times"] not in {"", "0", "1"}
+        ):
+            raise ValueError("frequencies.txt: invalid frequency window")
+        by_trip.setdefault(tid, []).append((start, end))
+        count += 1
+    for windows in by_trip.values():
+        windows.sort()
+        if any(
+            previous[1] > current[0]
+            for previous, current in zip(windows, windows[1:], strict=False)
+        ):
+            raise ValueError("frequencies.txt: overlapping frequency windows")
+    return count, len(by_trip)
 
 
 def audit_stops(archive: ZipFile, trip_ids: set[str], limit: int) -> StopAudit:
@@ -188,6 +226,7 @@ def audit_stops(archive: ZipFile, trip_ids: set[str], limit: int) -> StopAudit:
                     raise ValueError("stop_times.txt: decreasing service-day time")
                 prior_departure = departure
             prior_sequence = sequence_number
+    frequency_records, frequency_trips = audit_frequencies(archive, trip_ids, limit)
     return StopAudit(
         len(boarding),
         count,
@@ -195,6 +234,8 @@ def audit_stops(archive: ZipFile, trip_ids: set[str], limit: int) -> StopAudit:
         after_midnight,
         untimed,
         "frequencies.txt" in archive.namelist(),
+        frequency_records,
+        frequency_trips,
     )
 
 
