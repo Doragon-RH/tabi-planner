@@ -24,6 +24,7 @@ class Frontend(BaseModel):
     NEXT_PUBLIC_PREVIEW_OPTIMIZATION: str = "0"
     NEXT_PUBLIC_PRODUCTION_OPTIMIZATION: str = "0"
     NEXT_PUBLIC_LOCAL_RECOMMENDATIONS: str = "0"
+    NEXT_PUBLIC_ACCOUNT_ENROLLMENT: str = "0"
 
 
 class Backend(BaseModel):
@@ -44,6 +45,7 @@ class Environment(BaseModel):
 
     frontend: Frontend
     backend: Backend
+    auth_email_reviewed: bool = False
 
 
 class ReleaseManifest(BaseModel):
@@ -96,6 +98,10 @@ def validate_environment(environment: Environment, name: str) -> tuple[str, str,
         raise ValueError("Local optimization must be disabled in hosted builds")
     if front.NEXT_PUBLIC_LOCAL_RECOMMENDATIONS != "0":
         raise ValueError("Local recommendations must be disabled in hosted builds")
+    if front.NEXT_PUBLIC_ACCOUNT_ENROLLMENT not in {"0", "1"}:
+        raise ValueError("Invalid account enrollment flag")
+    if front.NEXT_PUBLIC_ACCOUNT_ENROLLMENT == "1" and not environment.auth_email_reviewed:
+        raise ValueError("Account enrollment requires email and abuse-control review")
     preview_flag = front.NEXT_PUBLIC_PREVIEW_OPTIMIZATION
     production_flag = front.NEXT_PUBLIC_PRODUCTION_OPTIMIZATION
     queue_flag = back.HOSTED_QUEUE_API_ENABLED

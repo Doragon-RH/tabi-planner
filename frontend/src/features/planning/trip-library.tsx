@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { authConfigured, browserAuth } from "@/lib/supabase";
+import { accountEnrollmentEnabled, authConfigured, browserAuth } from "@/lib/supabase";
+import { AccountEnrollment, type EnrollmentMode } from "./account-enrollment";
 import { configuredOptimizationMode } from "@/lib/optimization-mode";
 import { TripDeletedCleanupError, createTrip, deleteTrip, listTrips, readTrip, updateTrip, type StoredTrip, type TripSummary } from "@/lib/api";
 import type { TripDraft } from "./types";
@@ -21,6 +22,7 @@ export function TripLibrary({ draft, onReplace, onReset }: {
 }) {
   const configured = authConfigured();
   const [session, setSession] = useState<Session | null>(null);
+  const [enrollment, setEnrollment] = useState<EnrollmentMode | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -170,13 +172,18 @@ export function TripLibrary({ draft, onReplace, onReset }: {
     <section id="my-trips" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="text-lg font-bold">マイ旅行</h2>
       {!configured ? <p className="text-sm text-slate-600">認証・保存サービスは未設定です。ログインせずに旅行条件を入力できます。</p> : !session ? (
+        enrollment ? <AccountEnrollment mode={enrollment} onClose={() => setEnrollment(null)} /> :
         <form onSubmit={signIn} className="space-y-3">
-          <p className="text-sm text-slate-600">ログインすると旅行の下書きを保存できます。現在は作成済みの検証用アカウントに対応しています。</p>
+          <p className="text-sm text-slate-600">ログインすると旅行の下書きを保存できます。{!accountEnrollmentEnabled && "現在は作成済みの検証用アカウントに対応しています。"}</p>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="text-sm">メールアドレス<input className={input} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
             <label className="text-sm">パスワード<input className={input} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
           </div>
           <button className={button} disabled={busy} type="submit">ログイン</button>
+          {accountEnrollmentEnabled && <div className="flex flex-wrap gap-2">
+            <button className={button} disabled={busy} type="button" onClick={() => { setPassword(""); setMessage(""); setEnrollment("signup"); }}>新規登録</button>
+            <button className={button} disabled={busy} type="button" onClick={() => { setPassword(""); setMessage(""); setEnrollment("reset"); }}>パスワードを忘れた場合</button>
+          </div>}
         </form>
       ) : (
         <>
