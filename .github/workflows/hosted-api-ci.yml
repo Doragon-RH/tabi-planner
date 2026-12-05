@@ -80,7 +80,7 @@ jobs:
               process.terminate()
               process.wait(timeout=5)
           PY
-      - name: Refuse production opt-in
+      - name: Refuse unreviewed production opt-in
         run: |
           set +e
           docker run --rm --network none -e APP_ENV=production -e HOSTED_QUEUE_API_ENABLED=1 \
@@ -88,3 +88,15 @@ jobs:
           status=$?
           set -e
           test "$status" = 1
+
+      - name: Confirm reviewed production image can register the authenticated routes offline
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
+            --entrypoint python \
+            -e APP_ENV=production -e HOSTED_QUEUE_API_ENABLED=1 \
+            -e HOSTED_SOLVER_LICENSE_REVIEWED=1 -e HOSTED_PRODUCTION_RELEASE_REVIEWED=1 \
+            -e SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co \
+            -e SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
+            -e HOSTED_QUEUE_CA_FILE=/etc/ssl/certs/ca-certificates.crt \
+            -e HOSTED_QUEUE_DATABASE_URL=postgresql://tabi_queue_api_production:fixture@db.abcdefghijklmnopqrst.supabase.co:5432/postgres \
+            tabi-queue-api-ci -c 'from app.main import app; assert any("optimization-jobs" in r.path for r in app.routes); assert app.docs_url is None'

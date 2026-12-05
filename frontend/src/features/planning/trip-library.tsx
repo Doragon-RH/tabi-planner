@@ -212,7 +212,7 @@ export function TripLibrary({ draft, onReplace, onReset }: {
       {optimizationEnabled && session && saved && (saved.snapshot === snapshot ? (
         <OptimizationPanel key={session.user.id + ":" + saved.id + ":" + saved.revision}
           draft={draft} ownerId={session.user.id} tripId={saved.id} revision={saved.revision}
-          preview={configuredOptimizationMode === "preview"} />
+          preview={configuredOptimizationMode === "preview"} production={configuredOptimizationMode === "production"} />
       ) : <p role="status" className="text-sm text-amber-900">旅行条件が変更されたため、以前の計算結果は表示しません。再保存してください。</p>)}
       {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
       <p className="text-xs text-slate-500">ログインセッションはこのページ内のみ保持します。未保存の入力は再読み込みで失われます。</p>

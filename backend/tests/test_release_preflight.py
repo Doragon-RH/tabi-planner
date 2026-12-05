@@ -141,3 +141,22 @@ def test_local_recommendations_are_disabled_for_hosted_builds(name: str, flag: s
     data[name]["frontend"]["NEXT_PUBLIC_LOCAL_RECOMMENDATIONS"] = flag
     with pytest.raises(ValueError, match="Local recommendations"):
         validate_release(data)
+
+
+def test_production_optimization_requires_paired_flags_and_both_reviews() -> None:
+    data = manifest()
+    front, back = data["production"]["frontend"], data["production"]["backend"]
+    front["NEXT_PUBLIC_PRODUCTION_OPTIMIZATION"] = "1"
+    with pytest.raises(ValueError, match="must match"):
+        validate_release(data)
+    back["HOSTED_QUEUE_API_ENABLED"] = "1"
+    with pytest.raises(ValueError, match="requires release"):
+        validate_release(data)
+    back["HOSTED_PRODUCTION_RELEASE_REVIEWED"] = "1"
+    with pytest.raises(ValueError, match="requires release"):
+        validate_release(data)
+    back["HOSTED_SOLVER_LICENSE_REVIEWED"] = "1"
+    validate_release(data)
+    data["preview"]["frontend"]["NEXT_PUBLIC_PRODUCTION_OPTIMIZATION"] = "1"
+    with pytest.raises(ValueError, match="disabled in preview"):
+        validate_release(data)

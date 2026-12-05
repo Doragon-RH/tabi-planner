@@ -7,7 +7,8 @@
       "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_preview_fixture",
       "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
       "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0",
-      "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0"
+      "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0",
+      "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION": "0"
     },
     "backend": {
       "origin": "https://api-preview.example.test",
@@ -15,7 +16,9 @@
       "CORS_ORIGINS": "https://preview.example.test",
       "SUPABASE_URL": "https://auth-preview.example.test",
       "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_preview_fixture",
-      "HOSTED_QUEUE_API_ENABLED": "0"
+      "HOSTED_QUEUE_API_ENABLED": "0",
+      "HOSTED_PRODUCTION_RELEASE_REVIEWED": "0",
+      "HOSTED_SOLVER_LICENSE_REVIEWED": "0"
     }
   },
   "production": {
@@ -26,7 +29,8 @@
       "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_production_fixture",
       "NEXT_PUBLIC_LOCAL_OPTIMIZATION": "0",
       "NEXT_PUBLIC_PREVIEW_OPTIMIZATION": "0",
-      "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0"
+      "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS": "0",
+      "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION": "0"
     },
     "backend": {
       "origin": "https://api-production.example.test",
@@ -34,7 +38,9 @@
       "CORS_ORIGINS": "https://production.example.test",
       "SUPABASE_URL": "https://auth-production.example.test",
       "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_production_fixture",
-      "HOSTED_QUEUE_API_ENABLED": "0"
+      "HOSTED_QUEUE_API_ENABLED": "0",
+      "HOSTED_PRODUCTION_RELEASE_REVIEWED": "0",
+      "HOSTED_SOLVER_LICENSE_REVIEWED": "0"
     }
   }
 }

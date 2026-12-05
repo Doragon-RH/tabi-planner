@@ -1,16 +1,17 @@
 /** Build-time UI visibility only. The API independently authenticates and authorizes work. */
-export type OptimizationMode = "disabled" | "local" | "preview";
+export type OptimizationMode = "disabled" | "local" | "preview" | "production";
 
-export function optimizationMode(local: string | undefined, preview: string | undefined): OptimizationMode {
-  if (local !== undefined && local !== "0" && local !== "1") return "disabled";
-  if (preview !== undefined && preview !== "0" && preview !== "1") return "disabled";
-  if (local === "1" && preview === "1") return "disabled";
+export function optimizationMode(local: string | undefined, preview: string | undefined, production?: string): OptimizationMode {
+  const flags = [local, preview, production];
+  if (flags.some(flag => flag !== undefined && flag !== "0" && flag !== "1")) return "disabled";
+  if (flags.filter(flag => flag === "1").length !== 1) return "disabled";
   if (local === "1") return "local";
   if (preview === "1") return "preview";
-  return "disabled";
+  return "production";
 }
 
 export const configuredOptimizationMode = optimizationMode(
   process.env.NEXT_PUBLIC_LOCAL_OPTIMIZATION,
   process.env.NEXT_PUBLIC_PREVIEW_OPTIMIZATION,
+  process.env.NEXT_PUBLIC_PRODUCTION_OPTIMIZATION,
 );

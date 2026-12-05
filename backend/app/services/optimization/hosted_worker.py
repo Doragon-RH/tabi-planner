@@ -54,6 +54,8 @@ class HostedWorkerSettings:
         environment = env.get("APP_ENV", "")
         if environment not in {"preview", "production"}:
             raise ValueError("Hosted worker requires explicit preview or production")
+        if environment == "production" and env.get("HOSTED_PRODUCTION_RELEASE_REVIEWED") != "1":
+            raise ValueError("Production worker requires explicit release review")
         if env.get("HOSTED_QUEUE_WORKER_ENABLED") != "1":
             raise ValueError("Hosted worker is disabled")
         if any(
@@ -62,6 +64,8 @@ class HostedWorkerSettings:
                 "LOCAL_OPTIMIZATION_DB",
                 "LOCAL_OPTIMIZATION_POSTGRES_URL",
                 "LOCAL_TEST_GRANTS_DB",
+                "LOCAL_BILLING_POSTGRES_URL",
+                "HOSTED_QUEUE_API_ENABLED",
             )
         ):
             raise ValueError("Hosted worker must not inherit local queue or grant configuration")
