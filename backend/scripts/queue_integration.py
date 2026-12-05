@@ -170,7 +170,9 @@ def exercise_queue(db_url: str, h1: dict[str, str], h2: dict[str, str], owner: s
 
             with TestClient(create_app()) as other_api, ThreadPoolExecutor(max_workers=2) as pool:
                 submissions = [pool.submit(submit, client) for client in (api, other_api)]
-                first, duplicate = [submission.result(timeout=20).json() for submission in submissions]
+                first, duplicate = [
+                    submission.result(timeout=20).json() for submission in submissions
+                ]
             assert first["state"] == duplicate["state"] == "queued"
             assert first["id"] == duplicate["id"]
 
