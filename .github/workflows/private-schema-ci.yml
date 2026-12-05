@@ -26,6 +26,10 @@ jobs:
           test -f supabase/migrations/20261205012333_facility_catalog.sql
           test -f supabase/migrations/20261205012334_billing_ledger.sql
           sha256sum supabase/migrations/20261205012333_facility_catalog.sql supabase/migrations/20261205012334_billing_ledger.sql
+      - name: Check paid-admission migration
+        run: |
+          test -f supabase/migrations/20261205020509_atomic_paid_admission.sql
+          sha256sum supabase/migrations/20261205020509_atomic_paid_admission.sql
       - name: Apply to fresh disposable local database
         run: |
           supabase db start --help
