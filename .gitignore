@@ -46,3 +46,11 @@ frontend/playwright-report/
 
 # MapLibre generated browser worker assets
 frontend/public/maplibre/
+
+# Local release configuration and credentials
+.release-bundle/
+*.lic
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3

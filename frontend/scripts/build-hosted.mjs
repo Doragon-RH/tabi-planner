@@ -8,6 +8,7 @@ try {
   for (const key of [
     "NEXT_PUBLIC_LOCAL_OPTIMIZATION", "NEXT_PUBLIC_LOCAL_RECOMMENDATIONS",
     "NEXT_PUBLIC_PREVIEW_OPTIMIZATION", "NEXT_PUBLIC_PRODUCTION_OPTIMIZATION",
+    "NEXT_PUBLIC_ACCOUNT_ENROLLMENT",
   ]) env[key] = process.env[key] ?? "0";
   const result = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], {
     env, stdio: "inherit",
